@@ -117,6 +117,8 @@ export interface MarketDiagnostics {
   overviewFallbackEdges?: number;
   detailsFetchedCount?: number;
   detailsSucceededCount?: number;
+  stalePairsSkipped?: number;
+  outlierPairsSkipped?: number;
   synthesizedEdges?: number;
   elapsedMs: number;
   samplePayloads?: UpstreamSamplePayloads;

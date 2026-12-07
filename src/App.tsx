@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronUp, Terminal } from 'lucide-react';
 import { createMockSnapshot } from './data/mockMarketData';
 import {
@@ -50,6 +50,7 @@ import { APP_VERSION } from './version';
 import { CenterTopBar } from './components/CenterTopBar';
 import { ChainCalculatorDrawer } from './components/ChainCalculatorDrawer';
 import { DevDiagnosticsPopover } from './components/DevDiagnosticsPopover';
+import { DevMenuPopover } from './components/DevMenuPopover';
 import { GoldFeeModal } from './components/GoldFeeModal';
 import { HelpModal } from './components/HelpModal';
 import { LeftPresetsSidebar } from './components/LeftPresetsSidebar';
@@ -136,7 +137,9 @@ export default function App() {
     open: boolean;
     editing?: SavedPreset | null;
   }>({ open: false });
-  const [devPopoverOpen, setDevPopoverOpen] = useState(false);
+  const [devMenuOpen, setDevMenuOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const devButtonRef = useRef<HTMLButtonElement>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const notify = useCallback(
@@ -555,7 +558,7 @@ export default function App() {
     try {
       const fresh = await resetSnapshotCache(dataSourceMode, selectedLeague);
       setSnapshot(fresh);
-      setDevPopoverOpen(false);
+      setDiagnosticsOpen(false);
       notify('IndexedDB cache cleared and snapshot reloaded', 'success');
     } finally {
       setIsRefreshing(false);
@@ -848,24 +851,35 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <span className="num text-[#8b95a8]">v{APP_VERSION}</span>
             <span className="text-[#2b3142]">|</span>
-            <button
-              type="button"
-              aria-expanded={devPopoverOpen}
-              onClick={() => setDevPopoverOpen((v) => !v)}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
-                devPopoverOpen
-                  ? 'bg-[#1a1f2b] text-[#e8b04b]'
-                  : 'text-[#8b95a8] hover:text-[#e5e7eb]'
-              }`}
-            >
-              <Terminal className="w-3 h-3" />
-              <span>Dev</span>
-              <ChevronUp
-                className={`w-3 h-3 transition-transform ${
-                  devPopoverOpen ? 'rotate-180' : ''
+            <div className="relative">
+              <button
+                ref={devButtonRef}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={devMenuOpen}
+                onClick={() => setDevMenuOpen((v) => !v)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                  devMenuOpen || diagnosticsOpen
+                    ? 'bg-[#1a1f2b] text-[#e8b04b]'
+                    : 'text-[#8b95a8] hover:text-[#e5e7eb]'
                 }`}
+              >
+                <Terminal className="w-3 h-3" />
+                <span>Dev</span>
+                <ChevronUp
+                  className={`w-3 h-3 transition-transform ${
+                    devMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              <DevMenuPopover
+                open={devMenuOpen}
+                anchorRef={devButtonRef}
+                onClose={() => setDevMenuOpen(false)}
+                onOpenDiagnostics={() => setDiagnosticsOpen(true)}
               />
-            </button>
+            </div>
           </div>
         </footer>
       </div>
@@ -930,12 +944,12 @@ export default function App() {
       />
 
       <DevDiagnosticsPopover
-        open={devPopoverOpen}
+        open={diagnosticsOpen}
         snapshot={snapshot}
         diagnostics={scanResult.diagnostics}
         dataSourceMode={dataSourceMode}
         selectedLeague={selectedLeague}
-        onClose={() => setDevPopoverOpen(false)}
+        onClose={() => setDiagnosticsOpen(false)}
         onResetCache={handleResetCache}
         onImportSnapshotJson={handleImportSnapshotJson}
       />

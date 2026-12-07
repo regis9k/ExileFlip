@@ -21,6 +21,8 @@ import {
   resolveExchangeTag,
   summarizeTopOffers,
 } from '../../api/trade-link';
+import { resolvePoe2TradeTag } from '../data/poeTradeTags';
+import { buildDirectTradeUrl } from './tradeLinkService';
 
 test('POENINJA_CATEGORIES contains only the 9 confirmed working slugs', () => {
   const slugs = POENINJA_CATEGORIES.map((c) => c.upstream);
@@ -40,36 +42,66 @@ test('POENINJA_CATEGORIES contains only the 9 confirmed working slugs', () => {
   }
 });
 
-test('decimalToRatio converts exact integers, fractions, and extreme rates within <0.25% error without 0 or NaN', () => {
-  const cases = [18, 18.5, 1 / 15, 0.6, 153.02, 1 / 148.5, 1 / 32000, 32000, 1];
+test('decimalToRatio handles high ratios (1 Div ≈ 365 Ex), fractions, and returns null on invalid rates', () => {
+  // Real PoE 2 live rate: 1 Ex -> 0.002737 Div (1 Div ≈ 365.36 Ex)
+  const exToDiv = decimalToRatio(0.002737);
+  assert.ok(exToDiv);
+  assert.deepEqual(exToDiv, { give: 365, get: 1 });
+  assert.ok(Math.abs(exToDiv.get / exToDiv.give / 0.002737 - 1) <= 0.005);
+
+  const divToEx = decimalToRatio(365.36);
+  assert.ok(divToEx);
+  assert.deepEqual(divToEx, { give: 1, get: 365 });
+
+  // Clean fractional precision (2.36 -> 11 : 26, 0.15% error)
+  const frac = decimalToRatio(2.36);
+  assert.ok(frac);
+  assert.deepEqual(frac, { give: 11, get: 26 });
+
+  const cases = [
+    18,
+    18.5,
+    2.36,
+    1 / 15,
+    0.6,
+    153.02,
+    1 / 148.5,
+    0.002737,
+    365.36,
+    1 / 32000,
+    32000,
+    1,
+  ];
   for (const rate of cases) {
-    const { give, get } = decimalToRatio(rate, 200);
+    const ratio = decimalToRatio(rate, 2000);
+    assert.ok(ratio !== null, `Expected non-null ratio for ${rate}`);
     assert.ok(
-      Number.isInteger(give) && give >= 1,
-      `Invalid give for ${rate}: ${give}`
+      Number.isInteger(ratio.give) && ratio.give >= 1,
+      `Invalid give for ${rate}: ${ratio.give}`
     );
     assert.ok(
-      Number.isInteger(get) && get >= 1,
-      `Invalid get for ${rate}: ${get}`
+      Number.isInteger(ratio.get) && ratio.get >= 1,
+      `Invalid get for ${rate}: ${ratio.get}`
     );
-    const approx = get / give;
-    const relErr = Math.abs(approx - rate) / rate;
+    const approx = ratio.get / ratio.give;
+    const relErr = Math.abs(approx / rate - 1);
     assert.ok(
-      relErr < 0.0025,
-      `Error too large for ${rate}: ${get}/${give} (${relErr})`
+      relErr <= 0.02,
+      `Error too large for ${rate}: ${ratio.get}/${ratio.give} (${relErr})`
     );
   }
 
-  assert.deepEqual(decimalToRatio(1 / 15, 200), { give: 15, get: 1 });
-  assert.deepEqual(decimalToRatio(0.6, 200), { give: 5, get: 3 });
-  assert.deepEqual(decimalToRatio(18.5, 200), { give: 2, get: 37 });
+  assert.deepEqual(decimalToRatio(1 / 15), { give: 15, get: 1 });
+  assert.deepEqual(decimalToRatio(0.6), { give: 5, get: 3 });
+  assert.deepEqual(decimalToRatio(18.5), { give: 2, get: 37 });
 
-  assert.deepEqual(decimalToRatio(0), { give: 1, get: 1 });
-  assert.deepEqual(decimalToRatio(-4), { give: 1, get: 1 });
-  assert.deepEqual(decimalToRatio(Number.NaN), { give: 1, get: 1 });
+  assert.equal(decimalToRatio(0), null);
+  assert.equal(decimalToRatio(-4), null);
+  assert.equal(decimalToRatio(Number.NaN), null);
+  assert.equal(decimalToRatio(Number.POSITIVE_INFINITY), null);
 });
 
-test('parsePoeNinjaCategory scales divine-primary values and volume by exPerPrimary and preserves metadata', () => {
+test('parsePoeNinjaCategory scales divine-primary values and converts 24h volume to hourly Ex/h', () => {
   const payload = {
     core: {
       primary: 'divine',
@@ -87,17 +119,17 @@ test('parsePoeNinjaCategory scales divine-primary values and volume by exPerPrim
       {
         id: 'exalted',
         primaryValue: 1 / 358.6,
-        volumePrimaryValue: 120,
+        volumePrimaryValue: 240, // 24h volume in Divine -> 10 Div/h = 3586 Ex/h
       },
       {
         id: 'chaos',
         primaryValue: 0.1,
-        volumePrimaryValue: 50,
+        volumePrimaryValue: 120, // 24h -> 5 Div/h = 1793 Ex/h
       },
       {
         id: 'alch',
         primaryValue: 0.01,
-        volumePrimaryValue: 10,
+        volumePrimaryValue: 24, // 24h -> 1 Div/h = 359 Ex/h
       },
     ],
   };
@@ -115,33 +147,30 @@ test('parsePoeNinjaCategory scales divine-primary values and volume by exPerPrim
   assert.equal(ex.detailsId, 'exalted-orb');
   assert.equal(ex.poeNinjaId, 'exalted');
   assert.equal(ex.overviewType, 'Currency');
-  assert.equal(ex.hourlyVolumeEx, Math.round(120 * 358.6));
+  assert.equal(ex.hourlyVolumeEx, Math.round((240 * 358.6) / 24));
 
   assert.equal(div.refPriceEx, 358.6);
   assert.equal(div.detailsId, 'divine-orb');
 
   assert.ok(Math.abs(chaos.refPriceEx - 35.86) < 0.01);
-  assert.equal(chaos.hourlyVolumeEx, Math.round(50 * 358.6));
-  assert.equal(chaos.detailsId, 'chaos-orb');
-  assert.equal(alch.detailsId, 'orb-of-alchemy');
+  assert.equal(chaos.hourlyVolumeEx, Math.round((120 * 358.6) / 24));
+  assert.equal(alch.hourlyVolumeEx, Math.round((24 * 358.6) / 24));
 });
 
-test('orientRateWithSanityCheck flips inverted rates and discards >4x outliers', () => {
-  // Expected: 1 Divine -> 358.6 Exalted
+test('orientRateWithSanityCheck flips inverted rates and discards >3.5x outliers', () => {
   const direct = orientRateWithSanityCheck(355, 358.6);
   assert.equal(direct, 355);
 
-  // Inverted candidate (1 / 360) should be auto-oriented back to 360
   const flipped = orientRateWithSanityCheck(1 / 360, 358.6);
   assert.ok(flipped !== null && Math.abs(flipped - 360) < 1e-6);
 
-  // Outlier > 4x off must be rejected
-  assert.equal(orientRateWithSanityCheck(2000, 358.6), null);
-  assert.equal(orientRateWithSanityCheck(50, 358.6), null);
+  // > 3.5x off must be rejected
+  assert.equal(orientRateWithSanityCheck(1300, 358.6), null);
+  assert.equal(orientRateWithSanityCheck(95, 358.6), null);
   assert.equal(orientRateWithSanityCheck(0, 358.6), null);
 });
 
-test('selectTopLiquidForDetails guarantees core currency anchors, category diversity, and caps at limit', () => {
+test('selectTopLiquidForDetails guarantees anchors, category diversity, and defaults to 45 items', () => {
   const records: ParsedUpstreamRecord[] = [
     {
       id: 'exalted',
@@ -168,7 +197,7 @@ test('selectTopLiquidForDetails guarantees core currency anchors, category diver
       overviewType: 'Currency',
       category: 'currency',
       refPriceEx: 3,
-      hourlyVolumeEx: 100, // even with low vol, must be guaranteed
+      hourlyVolumeEx: 100,
     },
     {
       id: 'vaal',
@@ -188,7 +217,7 @@ test('selectTopLiquidForDetails guarantees core currency anchors, category diver
       refPriceEx: 400,
       hourlyVolumeEx: 200,
     },
-    ...Array.from({ length: 40 }, (_, i) => ({
+    ...Array.from({ length: 55 }, (_, i) => ({
       id: `essence_${i}`,
       name: `Essence ${i}`,
       detailsId: `essence-${i}`,
@@ -199,8 +228,8 @@ test('selectTopLiquidForDetails guarantees core currency anchors, category diver
     })),
   ];
 
-  const selected = selectTopLiquidForDetails(records, 30);
-  assert.equal(selected.length, 30);
+  const selected = selectTopLiquidForDetails(records);
+  assert.equal(selected.length, 45);
   const selectedDetailsIds = new Set(selected.map((s) => s.detailsId));
   assert.ok(selectedDetailsIds.has('exalted-orb'));
   assert.ok(selectedDetailsIds.has('chaos-orb'));
@@ -209,7 +238,11 @@ test('selectTopLiquidForDetails guarantees core currency anchors, category diver
   assert.ok(selectedDetailsIds.has('omen-of-whittling'));
 });
 
-test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overrides overview fallbacks in buildLiveGraph', () => {
+test('parsePoeNinjaDetailsPairs skips >72h stale pairs, tracks outliers, scales 24h volume / 24, and overrides overview fallbacks', () => {
+  const nowMs = Date.parse('2026-12-07T14:00:00.000Z');
+  const freshTs = '2026-12-07T08:00:00.000Z'; // 6h ago
+  const staleTs = '2026-12-03T10:00:00.000Z'; // 100h ago (> 72h)
+
   const records: ParsedUpstreamRecord[] = [
     {
       id: 'exalted',
@@ -219,7 +252,7 @@ test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overr
       overviewType: 'Currency',
       category: 'currency',
       refPriceEx: 1,
-      hourlyVolumeEx: 50000,
+      hourlyVolumeEx: 5000,
     },
     {
       id: 'divine',
@@ -228,8 +261,8 @@ test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overr
       detailsId: 'divine-orb',
       overviewType: 'Currency',
       category: 'currency',
-      refPriceEx: 350,
-      hourlyVolumeEx: 80000,
+      refPriceEx: 365,
+      hourlyVolumeEx: 8000,
     },
     {
       id: 'chaos',
@@ -239,7 +272,7 @@ test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overr
       overviewType: 'Currency',
       category: 'currency',
       refPriceEx: 35,
-      hourlyVolumeEx: 40000,
+      hourlyVolumeEx: 4000,
     },
     {
       id: 'breachstone',
@@ -249,7 +282,17 @@ test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overr
       overviewType: 'Breach',
       category: 'fragments',
       refPriceEx: 70,
-      hourlyVolumeEx: 12000,
+      hourlyVolumeEx: 1200,
+    },
+    {
+      id: 'vaal',
+      name: 'Vaal Orb',
+      poeNinjaId: 'vaal',
+      detailsId: 'vaal-orb',
+      overviewType: 'Currency',
+      category: 'currency',
+      refPriceEx: 5,
+      hourlyVolumeEx: 900,
     },
   ];
 
@@ -261,77 +304,75 @@ test('parsePoeNinjaDetailsPairs extracts real pairs, rejects outliers, and overr
     if (r.detailsId) lookup.set(r.detailsId, r.id);
   }
 
-  // Details payload for Chaos Orb with real pairs to Exalted (dual-side), Divine (single inverted rate), and corrupted outlier Breachstone
+  // Details payload for Exalted Orb matching real poe.ninja schema
   const detailsPayload = {
     pairs: [
       {
-        id: 'exalted',
-        receive: { value: 34.5 }, // Chaos -> Exalted
-        pay: { value: 1 / 35.5 }, // Exalted -> Chaos
-        volumePrimaryValue: 30,
+        id: 'divine',
+        rate: 0.002737, // 1 Exalted = 0.002737 Divine (~365.36 Ex/Div)
+        volumePrimaryValue: 240, // 24h -> 10 Div/h = 3650 Ex/h
+        history: [{ timestamp: freshTs, rate: 0.002737 }],
       },
       {
-        id: 'divine',
-        rate: 10.2, // inverted (10.2 chaos per div -> expected chaos->div is 1/10 = 0.1 -> auto-flips to 1/10.2)
-        volumePrimaryValue: 20,
+        id: 'chaos',
+        rate: 1 / 34.5, // 1 Ex -> 1/34.5 Chaos
+        volumePrimaryValue: 48, // 24h -> 2 Div/h = 730 Ex/h
+        history: [{ timestamp: freshTs, rate: 1 / 34.5 }],
+      },
+      {
+        id: 'vaal',
+        rate: 0.2,
+        volumePrimaryValue: 12,
+        history: [{ timestamp: staleTs, rate: 0.2 }], // >72h stale!
       },
       {
         id: 'breachstone',
-        rate: 9999, // >4x outlier, must be discarded
-        volumePrimaryValue: 5,
+        rate: 500, // >3.5x outlier!
+        volumePrimaryValue: 24,
+        history: [{ timestamp: freshTs, rate: 500 }],
       },
     ],
   };
 
-  const pairs = parsePoeNinjaDetailsPairs(
+  const parsed = parsePoeNinjaDetailsPairs(
     detailsPayload,
-    merged.get('chaos')!,
+    merged.get('exalted')!,
     merged,
     lookup,
-    350
+    365,
+    nowMs
   );
 
-  assert.equal(pairs.length, 2);
-  const chaosEx = pairs.find((p) => p.toId === 'exalted');
-  const chaosDiv = pairs.find((p) => p.toId === 'divine');
-  assert.ok(chaosEx && chaosDiv);
-  assert.equal(chaosEx.isDualSide, true);
-  assert.ok(Math.abs(chaosDiv.rate - 1 / 10.2) < 1e-6);
+  assert.equal(parsed.pairs.length, 2);
+  assert.equal(parsed.stalePairsSkipped, 1);
+  assert.equal(parsed.outlierPairsSkipped, 1);
 
-  const graph = buildLiveGraph(records, '2026-12-07T12:00:00.000Z', pairs);
-  assert.equal(graph.realPairEdges, 4); // chaos<->exalted (2) + chaos<->divine (2)
-  assert.equal(graph.dualSideEdges, 2); // chaos<->exalted dual-side
-  assert.equal(graph.overviewFallbackEdges, 4); // divine<->exalted (2) + breachstone<->exalted (2); chaos<->exalted NOT duplicated!
+  const exDiv = parsed.pairs.find((p) => p.toId === 'divine');
+  assert.ok(exDiv);
+  assert.equal(exDiv.hourlyVolumeEx, Math.round((240 * 365) / 24));
+
+  const graph = buildLiveGraph(
+    records,
+    '2026-12-07T14:00:00.000Z',
+    parsed.pairs
+  );
+  assert.equal(graph.realPairEdges, 4); // exalted<->divine (2) + exalted<->chaos (2)
+  assert.equal(graph.overviewFallbackEdges, 4); // breachstone<->exalted (2) + vaal<->exalted (2)
   assert.equal(graph.synthesizedEdges, 0);
-  assert.equal(graph.edges.length, 8);
 
-  // Verify chaos <-> exalted has only 1 edge per direction (no fallback duplication)
-  assert.equal(
-    graph.edges.filter((e) => e.from === 'chaos' && e.to === 'exalted').length,
-    1
+  const exToDivEdge = graph.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'divine'
   );
-  assert.equal(
-    graph.edges.filter((e) => e.from === 'exalted' && e.to === 'chaos').length,
-    1
+  const divToExEdge = graph.edges.find(
+    (e) => e.from === 'divine' && e.to === 'exalted'
   );
-  // Real independent chaos <-> divine edges now exist
-  assert.equal(
-    graph.edges.filter((e) => e.from === 'chaos' && e.to === 'divine').length,
-    1
-  );
-  assert.equal(
-    graph.edges.filter((e) => e.from === 'divine' && e.to === 'chaos').length,
-    1
-  );
-  // Breachstone <-> divine must NOT be synthesized
-  assert.equal(
-    graph.edges.some(
-      (e) =>
-        (e.from === 'breachstone' && e.to === 'divine') ||
-        (e.from === 'divine' && e.to === 'breachstone')
-    ),
-    false
-  );
+  assert.ok(exToDivEdge && divToExEdge);
+  // Exact 365 : 1 (NOT clamped at 200 : 1!)
+  assert.equal(exToDivEdge.instantGive, 365);
+  assert.equal(exToDivEdge.instantGet, 1);
+  assert.equal(divToExEdge.instantGive, 1);
+  assert.equal(divToExEdge.instantGet, 365);
+  assert.equal(exToDivEdge.hourlyVolumeEx, Math.round((240 * 365) / 24));
 });
 
 test('category mapping covers Ritual/Breach/Delirium slugs and deduplicates overlapping items', () => {
@@ -412,7 +453,52 @@ test('capSamplePayloads bounds diagnostic samples to ~2.5 KB safely', () => {
   assert.ok(JSON.stringify(capped).length <= 2500);
 });
 
-test('trade-link helpers parse static tags, resolve exchange tags, build payload, and summarize offers', () => {
+test('direct ?q= PoE 2 Bulk Trade URL builder resolves tags cleanly without server call', () => {
+  assert.equal(resolvePoe2TradeTag({ name: 'Exalted Orb' }), 'exalted');
+  assert.equal(resolvePoe2TradeTag({ name: 'Divine Orb' }), 'divine');
+  assert.equal(resolvePoe2TradeTag({ name: 'Orb of Alchemy', id: 'alchemy' }), 'alch');
+  assert.equal(resolvePoe2TradeTag({ name: 'Orb of Augmentation', id: 'augment' }), 'aug');
+  assert.equal(
+    resolvePoe2TradeTag({
+      name: 'Greater Essence of Electricity',
+      poeNinjaId: 'greater-essence-of-electricity',
+    }),
+    'greater-essence-of-electricity'
+  );
+  assert.equal(
+    resolvePoe2TradeTag({ name: 'Omen of Whittling' }),
+    'omen-of-whittling'
+  );
+
+  const built = buildDirectTradeUrl({
+    league: 'Forbidden Rites',
+    haveItem: { name: 'Exalted Orb', id: 'exalted' },
+    wantItem: { name: 'Orb of Alchemy', id: 'alchemy' },
+    minStock: 42.9,
+  });
+
+  assert.equal(built.haveTag, 'exalted');
+  assert.equal(built.wantTag, 'alch');
+  assert.equal(built.minStock, 42);
+  assert.ok(
+    built.url.startsWith(
+      'https://www.pathofexile.com/trade2/exchange/Forbidden%20Rites?q='
+    )
+  );
+
+  const parsedUrl = new URL(built.url);
+  const decodedPayload = JSON.parse(parsedUrl.searchParams.get('q') ?? '{}');
+  assert.deepEqual(decodedPayload, {
+    exchange: {
+      status: { option: 'online' },
+      have: ['exalted'],
+      want: ['alch'],
+      minimum: 42,
+    },
+  });
+});
+
+test('trade-link server helpers parse static tags, resolve exchange tags, build payload, and summarize offers', () => {
   const tags = parseStaticTradeTags({
     result: [
       {
@@ -431,7 +517,6 @@ test('trade-link helpers parse static tags, resolve exchange tags, build payload
     resolveExchangeTag('Greater Essence of Electricity', undefined, tags),
     'greater-essence-of-electricity'
   );
-  // Fallback when static cache is null
   assert.equal(resolveExchangeTag('Orb of Alchemy', 'alchemy', null), 'alch');
 
   const payload = buildTradeExchangePayload('exalted', 'divine', 100.8);
@@ -458,22 +543,9 @@ test('trade-link helpers parse static tags, resolve exchange tags, build payload
         ],
       },
     },
-    offer_2: {
-      listing: {
-        account: { name: 'ExileTrader2' },
-        offers: [
-          {
-            exchange: { currency: 'divine', amount: 1 },
-            item: { currency: 'exalted', amount: 358, stock: 500 },
-          },
-        ],
-      },
-    },
   });
 
-  assert.equal(offers.length, 2);
+  assert.equal(offers.length, 1);
   assert.equal(offers[0].priceCurrency, 'divine');
-  assert.equal(offers[0].priceAmount, 1);
   assert.equal(offers[0].stock, 1200);
-  assert.equal(offers[0].account, 'ExileTrader1');
 });

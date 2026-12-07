@@ -6,7 +6,6 @@ import {
   Coins,
   Copy,
   ExternalLink,
-  Loader2,
   Pin,
   RotateCcw,
   X,
@@ -64,7 +63,6 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
   onNotify,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [openingTradeStep, setOpeningTradeStep] = useState<number | null>(null);
 
   useEffect(() => {
     if (!loop) return;
@@ -159,45 +157,19 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
     });
   };
 
-  const handleOpenPoETrade = async (step: SimulatedStep) => {
+  const handleOpenPoETrade = (step: SimulatedStep) => {
     const neededQty = Math.max(1, step.received);
-    setOpeningTradeStep(step.stepIndex);
-    try {
-      const res = await openTradeSearch({
-        league,
-        haveItem: step.fromItem,
-        wantItem: step.toItem,
-        spendAmount: step.spent,
-        receiveAmount: step.received,
-        minStock: neededQty,
-        giveRatio: step.effectiveGive,
-        getRatio: step.effectiveGet,
-      });
-
-      if (res.ok) {
-        const countNote =
-          typeof res.total === 'number' ? ` (${res.total} listings)` : '';
-        onNotify(
-          `Opened live PoE 2 Bulk Trade for ${neededQty} ${step.toItem.shortName}${countNote}`,
-          'success',
-          { href: res.url, label: 'Open Link' }
-        );
-      } else {
-        const cause = res.blockedByCloudflare
-          ? 'Cloudflare blocked direct query'
-          : res.reason ?? 'Direct query unavailable';
-        const copyNote = res.copiedToClipboard
-          ? 'filter summary copied & opened Exchange'
-          : 'opened Exchange';
-        onNotify(
-          `Plan B (${cause}): ${copyNote} (min. stack: ${neededQty} ${step.toItem.shortName})`,
-          'warning',
-          { href: res.url, label: 'Open Exchange' }
-        );
-      }
-    } finally {
-      setOpeningTradeStep((cur) => (cur === step.stepIndex ? null : cur));
-    }
+    const res = openTradeSearch({
+      league,
+      haveItem: step.fromItem,
+      wantItem: step.toItem,
+      minStock: neededQty,
+    });
+    onNotify(
+      `Opened PoE 2 Bulk Trade: ${step.fromItem.shortName} → ${step.toItem.shortName} (min. stack: ${formatInt(res.minStock)})`,
+      'success',
+      { href: res.url, label: 'Open Link' }
+    );
   };
 
   const routeShortSummary = [
@@ -523,17 +495,17 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   </div>
                 )}
 
-                {/* Gold Fee Row */}
-                <div className="pt-1.5 border-t border-[#1f2430] flex items-center justify-between gap-2 text-xs">
+                {/* Gold Fee Row (+ compact Bulk Trade check on ALVA steps) */}
+                <div className="pt-1.5 border-t border-[#1f2430] flex items-center justify-between gap-2 flex-wrap text-xs">
                   {isAlva ? (
                     <>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <Coins className="w-3.5 h-3.5 text-[#d99a38] shrink-0" />
                         <label
                           htmlFor={`step-${step.stepIndex}-gold`}
-                          className="text-[11px] text-[#8b95a8]"
+                          className="text-[11px] text-[#8b95a8] whitespace-nowrap"
                         >
-                          Gold/unit
+                          Gold/u
                         </label>
                         <input
                           id={`step-${step.stepIndex}-gold`}
@@ -547,12 +519,29 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                               e.target.value
                             )
                           }
-                          className="w-20 rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 text-right text-xs num text-[#e5c07b] focus:border-[#d99a38] focus:outline-none"
+                          className="w-16 rounded border border-[#2b3142] bg-[#0b0d11] px-1.5 py-0.5 text-right text-xs num text-[#e5c07b] focus:border-[#d99a38] focus:outline-none"
                         />
+                        <span className="num text-[11px] font-medium text-[#e5c07b] whitespace-nowrap">
+                          {formatGold(step.stepGold)}
+                        </span>
                       </div>
-                      <span className="num text-xs font-medium text-[#e5c07b]">
-                        {formatGold(step.stepGold)}
-                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPoETrade(step)}
+                        disabled={!step.executable}
+                        title="Check conventional PoE 2 Bulk Trade for 0 Gold"
+                        className="px-2 py-0.5 rounded border border-[#2a3142] bg-[#161a23] hover:bg-[#1e2433] hover:border-[#3b465e] hover:text-[#e5e7eb] disabled:opacity-40 text-[10px] font-medium text-[#94a3b8] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ExternalLink className="w-3 h-3 text-[#56c8e0] shrink-0" />
+                        <span>
+                          Check Bulk Trade (min.{' '}
+                          <span className="num">
+                            {formatInt(Math.max(1, step.received))}
+                          </span>
+                          )
+                        </span>
+                      </button>
                     </>
                   ) : (
                     <span className="text-[11px] font-medium text-[#56c8e0]">
@@ -566,26 +555,16 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenPoETrade(step)}
-                    disabled={!step.executable || openingTradeStep === step.stepIndex}
+                    disabled={!step.executable}
                     className="w-full py-1.5 px-3 rounded border border-[#1d5869] bg-[#0e2229] hover:bg-[#13303a] hover:border-[#2a7990] disabled:opacity-40 text-[#7dd3fc] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
-                    {openingTradeStep === step.stepIndex ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    )}
+                    <ExternalLink className="w-3.5 h-3.5" />
                     <span>
-                      {openingTradeStep === step.stepIndex
-                        ? 'Building PoE Trade link…'
-                        : 'Open PoE Trade (min. stack: '}
-                      {openingTradeStep !== step.stepIndex && (
-                        <>
-                          <span className="num">
-                            {formatInt(Math.max(1, step.received))}
-                          </span>
-                          )
-                        </>
-                      )}
+                      Open PoE Trade (min. stack:{' '}
+                      <span className="num">
+                        {formatInt(Math.max(1, step.received))}
+                      </span>
+                      )
                     </span>
                   </button>
                 )}

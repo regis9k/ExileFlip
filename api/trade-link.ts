@@ -22,7 +22,7 @@ export interface TradeLinkRequestBody {
   minStock?: number;
 }
 
-const USER_AGENT = 'ExileFlip/1.003 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.004 (PoE2 Arbitrage Radar)';
 const TRADE_TIMEOUT_MS = 8000;
 const STATIC_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const STATIC_DATA_URL = 'https://www.pathofexile.com/api/trade2/data/static';

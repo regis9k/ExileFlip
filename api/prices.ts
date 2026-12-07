@@ -34,14 +34,15 @@ export interface MarketSnapshotResponse {
   diagnostics: MarketDiagnostics;
 }
 
-const USER_AGENT = 'ExileFlip/1.003 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.004 (PoE2 Arbitrage Radar)';
 const REQUEST_TIMEOUT_MS = 8000;
 const DETAILS_TIMEOUT_MS = 4000;
 const PROBE_TIMEOUT_MS = 5000;
-const DETAILS_BATCH_SIZE = 10;
-const DETAILS_TARGET_LIMIT = 30;
+const DETAILS_BATCH_SIZE = 15;
+const DETAILS_TARGET_LIMIT = 45;
 const MAX_SAMPLE_PAYLOAD_BYTES = 2500;
-const MAX_OUTLIER_LOG_RATIO = Math.log(4);
+const MAX_OUTLIER_LOG_RATIO = Math.log(3.5);
+const STALE_PAIR_MAX_AGE_MS = 72 * 60 * 60 * 1000; // 72 hours
 
 export const FALLBACK_LEAGUES = [
   'Forbidden Rites',
@@ -97,27 +98,33 @@ const CATEGORY_DEFAULT_GOLD: Record<ItemCategory, number> = {
 
 /**
  * Converts a positive decimal exchange rate (output units per 1 input unit)
- * into Alva-style integer ratio `give : get` (where `get / give ≈ rate`)
- * using continued-fraction rational approximation with <0.25% target error.
- * Never produces 0 or NaN.
+ * into Alva-style integer ratio `give : get` (where `get / give ≈ rate`).
+ * Supports extreme PoE 2 ratios (e.g. 1 Div ≈ 365 Ex / 0.002737) without
+ * clamping distortions and enforces a strict <= 2% max rounding error.
+ * Returns `null` if input is invalid or cannot be represented within 2% accuracy.
  */
 export function decimalToRatio(
   rate: number,
-  maxDenom = 200
-): { give: number; get: number } {
+  maxDenom = 2000
+): { give: number; get: number } | null {
   if (!Number.isFinite(rate) || rate <= 0) {
-    return { give: 1, get: 1 };
+    return null;
   }
 
-  const safeMaxDenom = Math.max(1, Math.min(10000, Math.floor(maxDenom)));
-  const TOLERANCE = 0.0025; // 0.25%
+  const safeMaxDenom = Math.max(1, Math.min(100_000, Math.floor(maxDenom)));
+  const CF_TOLERANCE = 0.0025; // 0.25% continued-fraction stop target
+  const WHOLE_TOLERANCE = 0.005; // 0.5% clean whole-number threshold for >=20 or <=0.05
+  const MAX_REL_ERROR = 0.02; // 2% hard sanity cap
 
-  const approximateGeOne = (x: number): { num: number; den: number } => {
-    if (x >= 1_000_000) {
-      return { num: 1_000_000, den: 1 };
+  const approximateGeOne = (
+    x: number,
+    denomCap: number
+  ): { num: number; den: number } => {
+    if (x >= 10_000_000) {
+      return { num: Math.round(x), den: 1 };
     }
     const rounded = Math.round(x);
-    if (rounded >= 1 && Math.abs(rounded - x) / x <= TOLERANCE) {
+    if (rounded >= 1 && Math.abs(rounded - x) / x <= CF_TOLERANCE) {
       return { num: rounded, den: 1 };
     }
 
@@ -131,14 +138,14 @@ export function decimalToRatio(
     let bestDen = 1;
     let bestErr = Math.abs(bestNum / bestDen - x) / x;
 
-    for (let iter = 0; iter < 32; iter++) {
+    for (let iter = 0; iter < 40; iter++) {
       const a = Math.floor(b);
       const h = a * h1 + h2;
       const k = a * k1 + k2;
 
-      if (k > safeMaxDenom) {
+      if (k > denomCap) {
         if (k1 > 0) {
-          const maxA = Math.floor((safeMaxDenom - k2) / k1);
+          const maxA = Math.floor((denomCap - k2) / k1);
           if (maxA > 0) {
             const sh = maxA * h1 + h2;
             const sk = maxA * k1 + k2;
@@ -160,7 +167,7 @@ export function decimalToRatio(
           bestDen = k;
           bestErr = err;
         }
-        if (err <= TOLERANCE) {
+        if (err <= CF_TOLERANCE) {
           break;
         }
       }
@@ -181,13 +188,68 @@ export function decimalToRatio(
     };
   };
 
-  if (rate >= 1) {
-    const { num, den } = approximateGeOne(rate);
-    return { give: den, get: num };
+  let give = 1;
+  let get = 1;
+
+  if (rate >= 20) {
+    const rounded = Math.round(rate);
+    if (rounded >= 1 && Math.abs(rounded / rate - 1) <= WHOLE_TOLERANCE) {
+      give = 1;
+      get = rounded;
+    } else {
+      const { num, den } = approximateGeOne(rate, safeMaxDenom);
+      give = den;
+      get = num;
+    }
+  } else if (rate <= 0.05) {
+    const inv = 1 / rate;
+    const roundedInv = Math.round(inv);
+    if (roundedInv >= 1 && Math.abs(roundedInv / inv - 1) <= WHOLE_TOLERANCE) {
+      give = roundedInv;
+      get = 1;
+    } else {
+      const { num, den } = approximateGeOne(inv, safeMaxDenom);
+      give = num;
+      get = den;
+    }
+  } else if (rate >= 1) {
+    const { num, den } = approximateGeOne(rate, safeMaxDenom);
+    give = den;
+    get = num;
+  } else {
+    const { num, den } = approximateGeOne(1 / rate, safeMaxDenom);
+    give = num;
+    get = den;
   }
 
-  const { num, den } = approximateGeOne(1 / rate);
-  return { give: num, get: den };
+  // Explicit <= 2% sanity verification; raise precision once if needed
+  let relErr = Math.abs(get / give / rate - 1);
+  if (!Number.isFinite(relErr) || relErr > MAX_REL_ERROR) {
+    const highCap = Math.max(safeMaxDenom, 10_000);
+    if (rate >= 1) {
+      const { num, den } = approximateGeOne(rate, highCap);
+      give = den;
+      get = num;
+    } else {
+      const { num, den } = approximateGeOne(1 / rate, highCap);
+      give = num;
+      get = den;
+    }
+    relErr = Math.abs(get / give / rate - 1);
+  }
+
+  if (
+    !Number.isFinite(give) ||
+    !Number.isFinite(get) ||
+    give < 1 ||
+    get < 1 ||
+    !Number.isFinite(relErr) ||
+    relErr > MAX_REL_ERROR
+  ) {
+    return null;
+  }
+
+  return { give, get };
 }
 
 export function slugifyItemId(name: string): string {
@@ -294,7 +356,7 @@ function estimateGoldFee(
 /**
  * Direction sanity safeguard for pair rates:
  * Compares candidateRate vs 1/candidateRate against expectedRate in log-space,
- * picking the closer orientation and rejecting corrupted outliers (> 4x off).
+ * picking the closer orientation and rejecting corrupted outliers (> 3.5x off).
  */
 export function orientRateWithSanityCheck(
   candidateRate: number,
@@ -509,7 +571,8 @@ export function parsePoeNinjaCategory(
       typeof line.volumePrimaryValue === 'number' &&
       line.volumePrimaryValue > 0
     ) {
-      hourlyVolumeEx = line.volumePrimaryValue * exPerPrimary;
+      // poe.ninja volumePrimaryValue is 24-hour volume in core.primary -> divide by 24 for genuine Ex/h
+      hourlyVolumeEx = (line.volumePrimaryValue * exPerPrimary) / 24;
     } else {
       const count = (line.receive?.count ?? 0) + (line.pay?.count ?? 0);
       hourlyVolumeEx =
@@ -716,20 +779,61 @@ function extractNumericField(
   return null;
 }
 
+function parseTimestampMs(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    // Heuristic: < 1e12 is epoch seconds, >= 1e12 is epoch milliseconds
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function extractNewestHistoryTimestampMs(history: unknown): number | null {
+  if (!Array.isArray(history) || history.length === 0) return null;
+  let newest: number | null = null;
+  // Inspect index 0 (newest in poe.ninja) and tail (fallback if ascending)
+  const indices =
+    history.length === 1 ? [0] : [0, history.length - 1];
+  for (const idx of indices) {
+    const entry = history[idx];
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const ts = parseTimestampMs(rec.timestamp ?? rec.time ?? rec.date);
+    if (ts !== null && (newest === null || ts > newest)) {
+      newest = ts;
+    }
+  }
+  return newest;
+}
+
+export interface DetailsPairsParseResult {
+  pairs: ParsedRealPair[];
+  stalePairsSkipped: number;
+  outlierPairsSkipped: number;
+}
+
 /**
  * Defensively parses real per-pair ALVA exchange rates from a `poe.ninja`
  * `/economy/exchange/current/details` response for `subjectRec`.
- * Applies log-space direction sanity check against `refPriceEx(from) / refPriceEx(to)`
- * and discards corrupted outliers (> 4x off).
+ * - Skips stale pairs whose newest `history` timestamp is older than 72 hours.
+ * - Converts 24h `volumePrimaryValue` to hourly `Ex/h` (`/ 24`).
+ * - Verifies direction against `refPriceEx(from) / refPriceEx(to)` and discards
+ *   corrupted outliers (> 3.5x off).
  */
 export function parsePoeNinjaDetailsPairs(
   payload: unknown,
   subjectRec: ParsedUpstreamRecord,
   recordByCanonicalId: Map<string, ParsedUpstreamRecord>,
   canonicalIdLookup: Map<string, string>,
-  exPerPrimary: number
-): ParsedRealPair[] {
-  if (!payload || typeof payload !== 'object') return [];
+  exPerPrimary: number,
+  nowMs = Date.now()
+): DetailsPairsParseResult {
+  if (!payload || typeof payload !== 'object') {
+    return { pairs: [], stalePairsSkipped: 0, outlierPairsSkipped: 0 };
+  }
   const root = payload as Record<string, unknown>;
 
   // Locate pairs container defensively (`pairs`, `core.pairs`, `item.pairs`, `exchangePairs`)
@@ -743,7 +847,9 @@ export function parsePoeNinjaDetailsPairs(
       : undefined) ??
     root.exchangePairs;
 
-  if (!rawPairsContainer || typeof rawPairsContainer !== 'object') return [];
+  if (!rawPairsContainer || typeof rawPairsContainer !== 'object') {
+    return { pairs: [], stalePairsSkipped: 0, outlierPairsSkipped: 0 };
+  }
 
   const entries: Array<{ hintKey?: string; obj: Record<string, unknown> }> = [];
   if (Array.isArray(rawPairsContainer)) {
@@ -816,6 +922,8 @@ export function parsePoeNinjaDetailsPairs(
   };
 
   const results: ParsedRealPair[] = [];
+  let stalePairsSkipped = 0;
+  let outlierPairsSkipped = 0;
 
   for (const { hintKey, obj } of entries) {
     const counterId = resolveCounterpartyId(obj, hintKey);
@@ -824,15 +932,22 @@ export function parsePoeNinjaDetailsPairs(
     const counterRec = recordByCanonicalId.get(counterId);
     if (!counterRec) continue;
 
+    // Filter out stale dead pairs whose newest history timestamp is > 72h old
+    const newestTsMs = extractNewestHistoryTimestampMs(obj.history);
+    if (newestTsMs !== null && nowMs - newestTsMs > STALE_PAIR_MAX_AGE_MS) {
+      stalePairsSkipped++;
+      continue;
+    }
+
     const expectedSubToCounter = subjectRec.refPriceEx / counterRec.refPriceEx;
     const expectedCounterToSub = counterRec.refPriceEx / subjectRec.refPriceEx;
 
-    // Pair hourly volume in Ex
+    // Pair 24h volumePrimaryValue -> genuine hourly Ex/h (/ 24)
     const rawVolPrimary = asPositiveNumber(obj.volumePrimaryValue);
     const rawVolGeneric = asPositiveNumber(obj.hourlyVolumeEx);
     const pairVolumeEx =
       rawVolPrimary !== null
-        ? Math.max(1, Math.round(rawVolPrimary * exPerPrimary))
+        ? Math.max(1, Math.round((rawVolPrimary * exPerPrimary) / 24))
         : rawVolGeneric !== null
           ? Math.max(1, Math.round(rawVolGeneric))
           : Math.max(
@@ -871,14 +986,10 @@ export function parsePoeNinjaDetailsPairs(
       );
 
       if (orientedSubToCounter !== null && orientedCounterToSub !== null) {
-        // Ensure bid/ask orientation doesn't invert a spread when both raw numbers
-        // were quoted in the same unit (e.g., bid=355, ask=362 in Ex/Div ->
-        // selling Div gets 355 Ex, buying Div costs 362 Ex -> 1/362 Div/Ex).
         let finalSubToCounter = orientedSubToCounter;
         let finalCounterToSub = orientedCounterToSub;
         const roundTrip = finalSubToCounter * finalCounterToSub;
         if (roundTrip > 1.001) {
-          // Check if swapping sell/buy raw values produces a normal spread <= 1
           const altSubToCounter = orientRateWithSanityCheck(
             buySideRaw,
             expectedSubToCounter
@@ -909,9 +1020,12 @@ export function parsePoeNinjaDetailsPairs(
         });
         continue;
       }
+      outlierPairsSkipped++;
+      continue;
     }
 
     // Single pair quote (`rate`, `value`, `price`, `exchangeRate`, `primaryValue`, or latest history point)
+    // In poe.ninja details, `pair.rate` means 1 <details.item> = pair.rate <pair.id>.
     let singleRaw = extractNumericField(obj, [
       'rate',
       'value',
@@ -922,7 +1036,7 @@ export function parsePoeNinjaDetailsPairs(
     ]);
 
     if (singleRaw === null && Array.isArray(obj.history) && obj.history.length > 0) {
-      const latest = obj.history[obj.history.length - 1];
+      const latest = obj.history[0];
       if (latest && typeof latest === 'object') {
         singleRaw = extractNumericField(latest as Record<string, unknown>, [
           'rate',
@@ -935,7 +1049,10 @@ export function parsePoeNinjaDetailsPairs(
     if (singleRaw === null) continue;
 
     const oriented = orientRateWithSanityCheck(singleRaw, expectedSubToCounter);
-    if (oriented === null) continue;
+    if (oriented === null) {
+      outlierPairsSkipped++;
+      continue;
+    }
 
     results.push({
       fromId: subjectRec.id,
@@ -946,7 +1063,11 @@ export function parsePoeNinjaDetailsPairs(
     });
   }
 
-  return results;
+  return {
+    pairs: results,
+    stalePairsSkipped,
+    outlierPairsSkipped,
+  };
 }
 
 /**
@@ -1146,9 +1267,19 @@ export function buildLiveGraph(
     if (!Number.isFinite(rate) || rate <= 0 || from === to) {
       return { added: false, give: 1, get: 1 };
     }
-    const { give, get } = decimalToRatio(rate, 200);
-    const added = pushExactRatioEdge(from, to, give, get, hourlyVolumeEx, tag);
-    return { added, give, get };
+    const ratio = decimalToRatio(rate, 2000);
+    if (!ratio) {
+      return { added: false, give: 1, get: 1 };
+    }
+    const added = pushExactRatioEdge(
+      from,
+      to,
+      ratio.give,
+      ratio.get,
+      hourlyVolumeEx,
+      tag
+    );
+    return { added, give: ratio.give, get: ratio.get };
   };
 
   // 1. Emit real per-pair edges from `details` first (dual-side pairs first so they win deduplication)
@@ -1629,6 +1760,8 @@ async function fetchDetailsPairsForTopItems(
   realPairs: ParsedRealPair[];
   detailsFetchedCount: number;
   detailsSucceededCount: number;
+  stalePairsSkipped: number;
+  outlierPairsSkipped: number;
   detailsProbe?: DetailsProbeSample;
 }> {
   const merged = mergeUpstreamRecords(records);
@@ -1639,6 +1772,8 @@ async function fetchDetailsPairsForTopItems(
       realPairs: [],
       detailsFetchedCount: 0,
       detailsSucceededCount: 0,
+      stalePairsSkipped: 0,
+      outlierPairsSkipped: 0,
     };
   }
 
@@ -1658,6 +1793,8 @@ async function fetchDetailsPairsForTopItems(
   const realPairs: ParsedRealPair[] = [];
   let detailsFetchedCount = 0;
   let detailsSucceededCount = 0;
+  let stalePairsSkipped = 0;
+  let outlierPairsSkipped = 0;
   let firstSuccessProbe: DetailsProbeSample | undefined;
   let firstFailureProbe: DetailsProbeSample | undefined;
 
@@ -1703,14 +1840,16 @@ async function fetchDetailsPairsForTopItems(
           };
         }
         try {
-          const parsedPairs = parsePoeNinjaDetailsPairs(
+          const parsedResult = parsePoeNinjaDetailsPairs(
             res.data,
             rec,
             merged,
             canonicalIdLookup,
             exPerPrimary
           );
-          realPairs.push(...parsedPairs);
+          realPairs.push(...parsedResult.pairs);
+          stalePairsSkipped += parsedResult.stalePairsSkipped;
+          outlierPairsSkipped += parsedResult.outlierPairsSkipped;
         } catch {
           // Isolate malformed individual details payloads cleanly
         }
@@ -1730,6 +1869,8 @@ async function fetchDetailsPairsForTopItems(
     realPairs,
     detailsFetchedCount,
     detailsSucceededCount,
+    stalePairsSkipped,
+    outlierPairsSkipped,
     detailsProbe: firstSuccessProbe ?? firstFailureProbe,
   };
 }
@@ -1812,6 +1953,8 @@ export default async function handler(
         overviewFallbackEdges: 0,
         detailsFetchedCount: 0,
         detailsSucceededCount: 0,
+        stalePairsSkipped: 0,
+        outlierPairsSkipped: 0,
         synthesizedEdges: 0,
         elapsedMs: Date.now() - startedAt,
         samplePayloads: capSamplePayloads({ indexStateSample, overviewSample }),
@@ -1820,10 +1963,12 @@ export default async function handler(
     return;
   }
 
-  // Fetch real independent ALVA pairs via detailsId for top 30 liquid items
+  // Fetch real independent ALVA pairs via detailsId for top 45 liquid items
   let realPairs: ParsedRealPair[] = [];
   let detailsFetchedCount = 0;
   let detailsSucceededCount = 0;
+  let stalePairsSkipped = 0;
+  let outlierPairsSkipped = 0;
   let detailsProbe: DetailsProbeSample | undefined;
 
   try {
@@ -1835,6 +1980,8 @@ export default async function handler(
     realPairs = detailsResult.realPairs;
     detailsFetchedCount = detailsResult.detailsFetchedCount;
     detailsSucceededCount = detailsResult.detailsSucceededCount;
+    stalePairsSkipped = detailsResult.stalePairsSkipped;
+    outlierPairsSkipped = detailsResult.outlierPairsSkipped;
     detailsProbe = detailsResult.detailsProbe;
   } catch {
     // Graceful fallback to overview edges if details batches error unexpectedly
@@ -1871,6 +2018,8 @@ export default async function handler(
       overviewFallbackEdges,
       detailsFetchedCount,
       detailsSucceededCount,
+      stalePairsSkipped,
+      outlierPairsSkipped,
       synthesizedEdges,
       elapsedMs: Date.now() - startedAt,
       samplePayloads,
