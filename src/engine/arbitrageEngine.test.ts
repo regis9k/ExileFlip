@@ -1,0 +1,173 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMockSnapshot } from '../data/mockMarketData';
+import {
+  buildGraphIndex,
+  scanArbitrageLoops,
+  simulateLoop,
+} from './arbitrageEngine';
+import type { RadarFilters } from '../types/market';
+
+const DEFAULT_FILTERS: RadarFilters = {
+  executionMode: 'INSTANT',
+  maxSteps: 3,
+  budgetEx: 300,
+  marketStrategy: 'HYBRID_MAX_1_TRADE',
+  sortField: 'profitPer1kGold',
+  sortDirection: 'desc',
+  minHourlyVolumeEx: 100,
+  maxGold: null,
+  profitableOnly: true,
+  hideLiquidityWarnings: false,
+  enabledCategories: {
+    currency: true,
+    essences: true,
+    omens: true,
+    catalysts: true,
+    distilled: true,
+    fragments: true,
+    runes: true,
+  },
+  selectedBaseCurrencies: ['exalted', 'divine'],
+  routeSearch: '',
+};
+
+test('exact integer simulation preserves start leftover and excludes intermediate stash dust from profit', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // Exalted -> [TRADE] Breachstone (36:1) -> [ALVA] Exalted (1:41)
+  const e1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
+  )!;
+  const e2 = snapshot.edges.find(
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+  )!;
+
+  const sim = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+  });
+
+  assert.equal(sim.executable, true);
+  assert.equal(sim.steps[0].received, 8);
+  assert.equal(sim.steps[0].spent, 288);
+  assert.equal(sim.leftoverStart, 12);
+  assert.equal(sim.deployedCapital, 288);
+  assert.equal(sim.steps[1].received, 328);
+  assert.equal(sim.finalBaseUnits, 340); // 328 + 12 kept in stash
+  assert.equal(sim.netProfit, 40); // 340 - 300
+  assert.equal(sim.totalGold, 328 * 25); // 8200g (step 1 is TRADE = 0g)
+  assert.equal(sim.liquidityWarning, false);
+});
+
+test('integer flooring eliminates high-value loop at small budget (100 Ex) but succeeds at 300 Ex', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // Ex -> [TRADE] Simulacrum (68:1) -> [ALVA] Divine (2:1) -> [ALVA] Ex (1:148)
+  const e1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'frag_simu' && e.market === 'TRADE'
+  )!;
+  const e2 = snapshot.edges.find(
+    (e) => e.from === 'frag_simu' && e.to === 'divine' && e.market === 'ALVA'
+  )!;
+  const e3 = snapshot.edges.find(
+    (e) => e.from === 'divine' && e.to === 'exalted' && e.market === 'ALVA'
+  )!;
+
+  const sim100 = simulateLoop({
+    edges: [e1, e2, e3],
+    itemMap: graph.itemMap,
+    budgetUnits: 100,
+  });
+  assert.equal(sim100.rawMultiplier > 1.08, true);
+  assert.equal(sim100.executable, false);
+  assert.equal(sim100.steps[1].received, 0);
+
+  const sim300 = simulateLoop({
+    edges: [e1, e2, e3],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+  });
+  assert.equal(sim300.executable, true);
+  assert.equal(sim300.steps[0].received, 4);
+  assert.equal(sim300.steps[1].received, 2);
+  assert.equal(sim300.netProfit, 24);
+});
+
+test('default scan returns hybrid and pure ALVA loops, respects strategy, 4-step toggle, and phantom traps', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  const defaultRes = scanArbitrageLoops(graph, DEFAULT_FILTERS);
+  assert.ok(defaultRes.loops.length >= 6, `Expected >= 6 loops, got ${defaultRes.loops.length}`);
+  assert.ok(defaultRes.loops.every((l) => l.tradeStepCount <= 1));
+  assert.ok(defaultRes.loops.every((l) => l.bottleneckVolumeEx >= 100));
+  assert.ok(defaultRes.diagnostics.calcTimeMs < 50);
+
+  // Alva Only has zero TRADE steps
+  const alvaRes = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    marketStrategy: 'ALVA_ONLY',
+  });
+  assert.ok(alvaRes.loops.length >= 2);
+  assert.ok(alvaRes.loops.every((l) => l.tradeStepCount === 0));
+
+  // Max Steps 4 reveals 4-step loops
+  const fourStepRes = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    maxSteps: 4,
+  });
+  assert.ok(fourStepRes.loops.some((l) => l.stepCount === 4));
+
+  // Min Liq = 0 reveals phantom traps with > 120% ROI
+  const phantomRes = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    minHourlyVolumeEx: 0,
+  });
+  assert.ok(
+    phantomRes.loops.some((l) => l.realRoiPct > 120 && l.bottleneckVolumeEx < 30),
+    'Expected phantom trap loops when minHourlyVolumeEx is 0'
+  );
+
+  // Market Strategy ANY sorts 0-Gold profitable loop to top under profitPer1kGold
+  const anyRes = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    marketStrategy: 'ANY',
+    sortField: 'profitPer1kGold',
+    sortDirection: 'desc',
+  });
+  assert.equal(anyRes.loops[0].totalGold, 0);
+  assert.equal(anyRes.loops[0].profitPer1kGold, null);
+  assert.ok(anyRes.loops[0].netProfit > 0);
+});
+
+test('zero, negative, and NaN manual overrides never produce NaN or crash', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+  const e1 = snapshot.edges[0];
+  const e2 = snapshot.edges[1];
+
+  const badRateSim = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+    overrides: {
+      steps: { 0: { give: 0, get: -5 } },
+    },
+  });
+  assert.equal(badRateSim.executable, false);
+  assert.equal(Number.isNaN(badRateSim.netProfit), false);
+  assert.equal(Number.isNaN(badRateSim.realRoiPct), false);
+
+  const zeroBudgetSim = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 0,
+  });
+  assert.equal(zeroBudgetSim.executable, false);
+  assert.equal(zeroBudgetSim.netProfit, 0);
+  assert.equal(zeroBudgetSim.realRoiPct, 0);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "EXILEFLIP — PoE 2 Arbitrage Radar",
+  "description": "Multi-step currency and stackable item arbitrage scanner for Path of Exile 2 across Alva's Currency Exchange and bulk Trade.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

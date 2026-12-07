@@ -1,0 +1,435 @@
+import {
+  ALL_CATEGORIES,
+  type ItemCategory,
+  type LoopOverrides,
+  type PresetStore,
+  type RadarFilters,
+} from '../types/market';
+
+const STORAGE_KEYS = {
+  PRESETS: 'exileflip_presets_v1',
+  GOLD_FEES: 'exileflip_gold_fees_v1',
+  PREFS: 'exileflip_ui_prefs_v1',
+  PINNED_LOOPS: 'exileflip_pinned_loops_v1',
+  LOOP_OVERRIDES: 'exileflip_loop_overrides_v1',
+} as const;
+
+export interface UiPreferences {
+  leftSidebarCollapsed: boolean;
+}
+
+export function createDefaultFilters(): RadarFilters {
+  return {
+    executionMode: 'INSTANT',
+    maxSteps: 3,
+    budgetEx: 300,
+    marketStrategy: 'HYBRID_MAX_1_TRADE',
+    sortField: 'profitPer1kGold',
+    sortDirection: 'desc',
+    minHourlyVolumeEx: 100,
+    maxGold: null,
+    profitableOnly: true,
+    hideLiquidityWarnings: false,
+    enabledCategories: {
+      currency: true,
+      essences: true,
+      omens: true,
+      catalysts: true,
+      distilled: true,
+      fragments: true,
+      runes: true,
+    },
+    selectedBaseCurrencies: ['exalted', 'divine'],
+    routeSearch: '',
+  };
+}
+
+export function createDefaultPresetStore(): PresetStore {
+  const base = createDefaultFilters();
+  return {
+    folders: [
+      { id: 'folder_starter', name: 'Starter Strategies', collapsed: false },
+      { id: 'folder_high_cap', name: 'Endgame High-Cap', collapsed: false },
+    ],
+    presets: [
+      {
+        id: 'preset_hybrid_300',
+        name: 'Hybrid Fast Flip (300 Ex)',
+        folderId: 'folder_starter',
+        note: 'Default balanced radar: <=1 bulk Trade step, >=100 Ex/h liquidity, sorted by Gold efficiency.',
+        createdAt: '2026-12-07T12:00:00.000Z',
+        filters: { ...base },
+      },
+      {
+        id: 'preset_alva_pure',
+        name: 'Alva Only Zero-Trade',
+        folderId: 'folder_starter',
+        note: 'Pure instant Currency Exchange loops with zero whispering or bulk trade steps.',
+        createdAt: '2026-12-07T12:05:00.000Z',
+        filters: {
+          ...base,
+          marketStrategy: 'ALVA_ONLY',
+          sortField: 'profitPer1kGold',
+        },
+      },
+      {
+        id: 'preset_4step_1k',
+        name: '4-Step Deep Scan (1k Ex)',
+        folderId: 'folder_high_cap',
+        note: 'Unlocks 4-step chains and high-value Divine arbitrage at 1,000 Ex equivalent capital.',
+        createdAt: '2026-12-07T12:10:00.000Z',
+        filters: {
+          ...base,
+          maxSteps: 4,
+          budgetEx: 1000,
+          sortField: 'netProfit',
+        },
+      },
+    ],
+  };
+}
+
+export function sanitizeFilters(input: unknown): RadarFilters {
+  const defaults = createDefaultFilters();
+  if (!input || typeof input !== 'object') return defaults;
+
+  const raw = input as Partial<RadarFilters>;
+  const enabledCategories = { ...defaults.enabledCategories };
+  if (raw.enabledCategories && typeof raw.enabledCategories === 'object') {
+    for (const cat of ALL_CATEGORIES) {
+      if (typeof raw.enabledCategories[cat] === 'boolean') {
+        enabledCategories[cat] = raw.enabledCategories[cat];
+      }
+    }
+  }
+
+  const maxSteps =
+    raw.maxSteps === 2 || raw.maxSteps === 3 || raw.maxSteps === 4
+      ? raw.maxSteps
+      : defaults.maxSteps;
+
+  const marketStrategy =
+    raw.marketStrategy === 'HYBRID_MAX_1_TRADE' ||
+    raw.marketStrategy === 'ALVA_ONLY' ||
+    raw.marketStrategy === 'ANY'
+      ? raw.marketStrategy
+      : defaults.marketStrategy;
+
+  const sortField =
+    raw.sortField === 'profitPer1kGold' ||
+    raw.sortField === 'netProfit' ||
+    raw.sortField === 'realRoiPct' ||
+    raw.sortField === 'totalGold' ||
+    raw.sortField === 'bottleneckVolumeEx'
+      ? raw.sortField
+      : defaults.sortField;
+
+  const sortDirection =
+    raw.sortDirection === 'asc' || raw.sortDirection === 'desc'
+      ? raw.sortDirection
+      : defaults.sortDirection;
+
+  const budgetEx =
+    typeof raw.budgetEx === 'number' && Number.isFinite(raw.budgetEx) && raw.budgetEx >= 0
+      ? Math.min(1_000_000, Math.round(raw.budgetEx))
+      : defaults.budgetEx;
+
+  const minHourlyVolumeEx =
+    typeof raw.minHourlyVolumeEx === 'number' &&
+    Number.isFinite(raw.minHourlyVolumeEx) &&
+    raw.minHourlyVolumeEx >= 0
+      ? Math.round(raw.minHourlyVolumeEx)
+      : defaults.minHourlyVolumeEx;
+
+  const maxGold =
+    raw.maxGold === null
+      ? null
+      : typeof raw.maxGold === 'number' && Number.isFinite(raw.maxGold) && raw.maxGold >= 0
+        ? Math.round(raw.maxGold)
+        : null;
+
+  const selectedBaseCurrencies = Array.isArray(raw.selectedBaseCurrencies)
+    ? raw.selectedBaseCurrencies.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : defaults.selectedBaseCurrencies;
+
+  return {
+    executionMode: 'INSTANT',
+    maxSteps,
+    budgetEx,
+    marketStrategy,
+    sortField,
+    sortDirection,
+    minHourlyVolumeEx,
+    maxGold,
+    profitableOnly:
+      typeof raw.profitableOnly === 'boolean' ? raw.profitableOnly : defaults.profitableOnly,
+    hideLiquidityWarnings:
+      typeof raw.hideLiquidityWarnings === 'boolean'
+        ? raw.hideLiquidityWarnings
+        : defaults.hideLiquidityWarnings,
+    enabledCategories,
+    selectedBaseCurrencies,
+    routeSearch: typeof raw.routeSearch === 'string' ? raw.routeSearch.slice(0, 120) : '',
+  };
+}
+
+function safeLocalStorageGet(key: string): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeLocalStorageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function loadPresetStore(): PresetStore {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.PRESETS);
+  if (!raw) return createDefaultPresetStore();
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<PresetStore>;
+    if (!Array.isArray(parsed.folders) || !Array.isArray(parsed.presets)) {
+      return createDefaultPresetStore();
+    }
+    const folders = parsed.folders
+      .filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string')
+      .map((f) => ({
+        id: f.id,
+        name: f.name,
+        collapsed: Boolean(f.collapsed),
+      }));
+
+    if (folders.length === 0) {
+      folders.push({ id: 'folder_default', name: 'General', collapsed: false });
+    }
+    const folderIds = new Set(folders.map((f) => f.id));
+    const fallbackFolderId = folders[0].id;
+
+    const presets = parsed.presets
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        folderId: folderIds.has(p.folderId) ? p.folderId : fallbackFolderId,
+        note: typeof p.note === 'string' ? p.note : undefined,
+        createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+        filters: sanitizeFilters(p.filters),
+      }));
+
+    return { folders, presets };
+  } catch {
+    return createDefaultPresetStore();
+  }
+}
+
+export function savePresetStore(store: PresetStore): void {
+  safeLocalStorageSet(STORAGE_KEYS.PRESETS, JSON.stringify(store));
+}
+
+export function loadCustomGoldFees(): Record<string, number> {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.GOLD_FEES);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        clean[k] = Math.round(v);
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCustomGoldFees(fees: Record<string, number>): void {
+  safeLocalStorageSet(STORAGE_KEYS.GOLD_FEES, JSON.stringify(fees));
+}
+
+export function loadUiPrefs(): UiPreferences {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.PREFS);
+  if (!raw) return { leftSidebarCollapsed: false };
+  try {
+    const parsed = JSON.parse(raw) as Partial<UiPreferences>;
+    return {
+      leftSidebarCollapsed: Boolean(parsed.leftSidebarCollapsed),
+    };
+  } catch {
+    return { leftSidebarCollapsed: false };
+  }
+}
+
+export function saveUiPrefs(prefs: UiPreferences): void {
+  safeLocalStorageSet(STORAGE_KEYS.PREFS, JSON.stringify(prefs));
+}
+
+export function loadPinnedLoops(): string[] {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.PINNED_LOOPS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function savePinnedLoops(pinnedKeys: string[]): void {
+  safeLocalStorageSet(STORAGE_KEYS.PINNED_LOOPS, JSON.stringify(pinnedKeys));
+}
+
+export function loadLoopOverrides(): Record<string, LoopOverrides> {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.LOOP_OVERRIDES);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Record<string, LoopOverrides>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLoopOverrides(overrides: Record<string, LoopOverrides>): void {
+  safeLocalStorageSet(STORAGE_KEYS.LOOP_OVERRIDES, JSON.stringify(overrides));
+}
+
+// =========================================================================
+// URL Hash State Encoding / Decoding (#s=...)
+// =========================================================================
+interface CompactSharePayload {
+  v: number;
+  ms: 2 | 3 | 4;
+  b: number;
+  st: RadarFilters['marketStrategy'];
+  sf: RadarFilters['sortField'];
+  sd: RadarFilters['sortDirection'];
+  ml: number;
+  mg: number | null;
+  po: boolean;
+  hw: boolean;
+  cats: ItemCategory[];
+  bases: string[];
+  q?: string;
+}
+
+function toBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  const b64 =
+    typeof btoa !== 'undefined'
+      ? btoa(bin)
+      : Buffer.from(bytes).toString('base64');
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(b64Url: string): string {
+  const b64 = b64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64 + '==='.slice((b64.length + 3) % 4);
+  if (typeof atob !== 'undefined') {
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
+  }
+  return Buffer.from(padded, 'base64').toString('utf-8');
+}
+
+export function encodeFiltersToHash(filters: RadarFilters): string {
+  const payload: CompactSharePayload = {
+    v: 1,
+    ms: filters.maxSteps,
+    b: filters.budgetEx,
+    st: filters.marketStrategy,
+    sf: filters.sortField,
+    sd: filters.sortDirection,
+    ml: filters.minHourlyVolumeEx,
+    mg: filters.maxGold,
+    po: filters.profitableOnly,
+    hw: filters.hideLiquidityWarnings,
+    cats: ALL_CATEGORIES.filter((c) => filters.enabledCategories[c]),
+    bases: filters.selectedBaseCurrencies,
+    ...(filters.routeSearch ? { q: filters.routeSearch } : {}),
+  };
+  return `#s=${toBase64Url(JSON.stringify(payload))}`;
+}
+
+export function decodeFiltersFromHash(hash: string): RadarFilters | null {
+  if (!hash || !hash.includes('s=')) return null;
+  try {
+    const match = hash.match(/(?:#|&)s=([A-Za-z0-9_-]+)/);
+    if (!match || !match[1]) return null;
+    const json = fromBase64Url(match[1]);
+    const parsed = JSON.parse(json) as Partial<CompactSharePayload>;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const enabledCategories = {} as Record<ItemCategory, boolean>;
+    const catSet = new Set(Array.isArray(parsed.cats) ? parsed.cats : ALL_CATEGORIES);
+    for (const cat of ALL_CATEGORIES) {
+      enabledCategories[cat] = catSet.has(cat);
+    }
+
+    return sanitizeFilters({
+      maxSteps: parsed.ms,
+      budgetEx: parsed.b,
+      marketStrategy: parsed.st,
+      sortField: parsed.sf,
+      sortDirection: parsed.sd,
+      minHourlyVolumeEx: parsed.ml,
+      maxGold: parsed.mg,
+      profitableOnly: parsed.po,
+      hideLiquidityWarnings: parsed.hw,
+      enabledCategories,
+      selectedBaseCurrencies: parsed.bases,
+      routeSearch: parsed.q ?? '',
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function validateImportedPresetStore(rawJson: string): PresetStore | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<PresetStore>;
+    if (!parsed || !Array.isArray(parsed.folders) || !Array.isArray(parsed.presets)) {
+      return null;
+    }
+    const folders = parsed.folders
+      .filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string')
+      .map((f) => ({ id: f.id, name: f.name, collapsed: Boolean(f.collapsed) }));
+    if (folders.length === 0) {
+      folders.push({ id: 'folder_imported', name: 'Imported', collapsed: false });
+    }
+    const folderIds = new Set(folders.map((f) => f.id));
+    const fallbackId = folders[0].id;
+    const presets = parsed.presets
+      .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        folderId: folderIds.has(p.folderId) ? p.folderId : fallbackId,
+        note: typeof p.note === 'string' ? p.note : undefined,
+        createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+        filters: sanitizeFilters(p.filters),
+      }));
+    return { folders, presets };
+  } catch {
+    return null;
+  }
+}

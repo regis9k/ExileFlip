@@ -1,0 +1,758 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronUp, Terminal } from 'lucide-react';
+import { createMockSnapshot } from './data/mockMarketData';
+import {
+  buildGraphIndex,
+  scanArbitrageLoops,
+  simulateLoop,
+} from './engine/arbitrageEngine';
+import {
+  fetchMarketSnapshot,
+  resetMockSnapshotCache,
+} from './services/marketService';
+import {
+  createDefaultFilters,
+  decodeFiltersFromHash,
+  encodeFiltersToHash,
+  loadCustomGoldFees,
+  loadLoopOverrides,
+  loadPinnedLoops,
+  loadPresetStore,
+  loadUiPrefs,
+  saveCustomGoldFees,
+  saveLoopOverrides,
+  savePinnedLoops,
+  savePresetStore,
+  saveUiPrefs,
+  validateImportedPresetStore,
+} from './services/storageService';
+import type {
+  LoopOverrides,
+  LoopSimulationResult,
+  MarketEdge,
+  MarketSnapshot,
+  PresetStore,
+  RadarFilters,
+  SavedPreset,
+  SortField,
+} from './types/market';
+import { APP_VERSION } from './version';
+import { CenterTopBar } from './components/CenterTopBar';
+import { ChainCalculatorDrawer } from './components/ChainCalculatorDrawer';
+import { DevDiagnosticsPopover } from './components/DevDiagnosticsPopover';
+import { GoldFeeModal } from './components/GoldFeeModal';
+import { HelpModal } from './components/HelpModal';
+import { LeftPresetsSidebar } from './components/LeftPresetsSidebar';
+import { OpportunityTable } from './components/OpportunityTable';
+import { PresetModal } from './components/PresetModal';
+import { RightEngineSidebar } from './components/RightEngineSidebar';
+import { ShareModal } from './components/ShareModal';
+import { ToastContainer, type ToastItem } from './components/ToastContainer';
+import { WorkspaceControlsBar } from './components/WorkspaceControlsBar';
+
+function reconstructLoopEdges(
+  loopKey: string,
+  edgeMap: Map<string, MarketEdge>
+): MarketEdge[] | null {
+  const edgeIds = loopKey.split('>');
+  if (edgeIds.length < 2) return null;
+  const edges: MarketEdge[] = [];
+  for (const id of edgeIds) {
+    const edge = edgeMap.get(id);
+    if (!edge) return null;
+    edges.push(edge);
+  }
+  return edges;
+}
+
+export default function App() {
+  // Initial snapshot synchronous fallback so first paint is instant; hydrates from IndexedDB right after
+  const [snapshot, setSnapshot] = useState<MarketSnapshot>(() =>
+    createMockSnapshot()
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Filters (initialize from URL hash #s=... if present)
+  const [filters, setFilters] = useState<RadarFilters>(() => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      const decoded = decodeFiltersFromHash(window.location.hash);
+      if (decoded) return decoded;
+    }
+    return createDefaultFilters();
+  });
+
+  // Persistent stores
+  const [presetStore, setPresetStore] = useState<PresetStore>(() =>
+    loadPresetStore()
+  );
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [customGoldFees, setCustomGoldFees] = useState<Record<string, number>>(
+    () => loadCustomGoldFees()
+  );
+  const [uiPrefs, setUiPrefs] = useState(() => loadUiPrefs());
+  const [pinnedLoopKeys, setPinnedLoopKeys] = useState<string[]>(() =>
+    loadPinnedLoops()
+  );
+  const [loopOverridesMap, setLoopOverridesMap] = useState<
+    Record<string, LoopOverrides>
+  >(() => loadLoopOverrides());
+
+  // Modals / Drawer / Popover state
+  const [selectedLoopKey, setSelectedLoopKey] = useState<string | null>(null);
+  const [goldFeeModalOpen, setGoldFeeModalOpen] = useState(false);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [presetModalState, setPresetModalState] = useState<{
+    open: boolean;
+    editing?: SavedPreset | null;
+  }>({ open: false });
+  const [devPopoverOpen, setDevPopoverOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const notify = useCallback(
+    (message: string, tone: ToastItem['tone'] = 'info') => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3200);
+    },
+    []
+  );
+
+  // Hydrate snapshot from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetchMarketSnapshot().then((loaded) => {
+      if (!cancelled) {
+        setSnapshot(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist localStorage slices
+  useEffect(() => {
+    savePresetStore(presetStore);
+  }, [presetStore]);
+
+  useEffect(() => {
+    saveCustomGoldFees(customGoldFees);
+  }, [customGoldFees]);
+
+  useEffect(() => {
+    saveUiPrefs(uiPrefs);
+  }, [uiPrefs]);
+
+  useEffect(() => {
+    savePinnedLoops(pinnedLoopKeys);
+  }, [pinnedLoopKeys]);
+
+  useEffect(() => {
+    saveLoopOverrides(loopOverridesMap);
+  }, [loopOverridesMap]);
+
+  // Phase 0: O(1) Map-indexed graph built ONCE per snapshot
+  const graphIndex = useMemo(() => buildGraphIndex(snapshot), [snapshot]);
+
+  const baseCurrencies = useMemo(
+    () => snapshot.items.filter((i) => i.isBaseCurrency),
+    [snapshot.items]
+  );
+
+  const pinnedSet = useMemo(() => new Set(pinnedLoopKeys), [pinnedLoopKeys]);
+
+  // Phase A + B: Fast DFS scan & exact integer simulation
+  const scanResult = useMemo(
+    () =>
+      scanArbitrageLoops(
+        graphIndex,
+        filters,
+        customGoldFees,
+        loopOverridesMap
+      ),
+    [graphIndex, filters, customGoldFees, loopOverridesMap]
+  );
+
+  // Selected loop + baseline simulation for Chain Calculator Drawer
+  const { activeDrawerLoop, activeBaselineLoop, activeDefaultBudgetUnits } =
+    useMemo(() => {
+      if (!selectedLoopKey) {
+        return {
+          activeDrawerLoop: null,
+          activeBaselineLoop: null,
+          activeDefaultBudgetUnits: 0,
+        };
+      }
+      const edges = reconstructLoopEdges(selectedLoopKey, graphIndex.edgeMap);
+      if (!edges) {
+        return {
+          activeDrawerLoop: null,
+          activeBaselineLoop: null,
+          activeDefaultBudgetUnits: 0,
+        };
+      }
+      const startItem = graphIndex.itemMap.get(edges[0].from);
+      if (!startItem) {
+        return {
+          activeDrawerLoop: null,
+          activeBaselineLoop: null,
+          activeDefaultBudgetUnits: 0,
+        };
+      }
+      const defaultBudgetUnits =
+        startItem.refPriceEx > 0
+          ? Math.max(1, Math.floor(filters.budgetEx / startItem.refPriceEx))
+          : 1;
+      const overrides = loopOverridesMap[selectedLoopKey];
+      const effectiveBudget =
+        overrides?.customBudgetUnits !== undefined
+          ? overrides.customBudgetUnits
+          : defaultBudgetUnits;
+
+      const simulated = simulateLoop({
+        edges,
+        itemMap: graphIndex.itemMap,
+        budgetUnits: effectiveBudget,
+        customGoldFees,
+        overrides,
+      });
+
+      const baseline = simulateLoop({
+        edges,
+        itemMap: graphIndex.itemMap,
+        budgetUnits: effectiveBudget,
+        customGoldFees,
+      });
+
+      return {
+        activeDrawerLoop: simulated,
+        activeBaselineLoop: baseline,
+        activeDefaultBudgetUnits: defaultBudgetUnits,
+      };
+    }, [
+      selectedLoopKey,
+      graphIndex,
+      filters.budgetEx,
+      customGoldFees,
+      loopOverridesMap,
+    ]);
+
+  // Pinned & Manually Edited Loops list (reconstructed O(1) even if filtered out)
+  const pinnedAndEditedLoops = useMemo(() => {
+    const keys = new Set<string>(pinnedLoopKeys);
+    for (const [k, ov] of Object.entries(loopOverridesMap)) {
+      if (
+        ov.customBudgetUnits !== undefined ||
+        Object.keys(ov.steps).length > 0
+      ) {
+        keys.add(k);
+      }
+    }
+
+    const result: Array<{
+      loop: LoopSimulationResult;
+      isPinned: boolean;
+      isModified: boolean;
+    }> = [];
+
+    for (const key of keys) {
+      const edges = reconstructLoopEdges(key, graphIndex.edgeMap);
+      if (!edges) continue;
+      const startItem = graphIndex.itemMap.get(edges[0].from);
+      if (!startItem) continue;
+      const defaultBudgetUnits =
+        startItem.refPriceEx > 0
+          ? Math.max(1, Math.floor(filters.budgetEx / startItem.refPriceEx))
+          : 1;
+      const ov = loopOverridesMap[key];
+      const effectiveBudget =
+        ov?.customBudgetUnits !== undefined
+          ? ov.customBudgetUnits
+          : defaultBudgetUnits;
+
+      const sim = simulateLoop({
+        edges,
+        itemMap: graphIndex.itemMap,
+        budgetUnits: effectiveBudget,
+        customGoldFees,
+        overrides: ov,
+      });
+
+      const isModified = Boolean(
+        ov &&
+          (ov.customBudgetUnits !== undefined ||
+            Object.keys(ov.steps).length > 0)
+      );
+
+      result.push({
+        loop: sim,
+        isPinned: pinnedSet.has(key),
+        isModified,
+      });
+    }
+
+    return result;
+  }, [
+    pinnedLoopKeys,
+    pinnedSet,
+    loopOverridesMap,
+    graphIndex,
+    filters.budgetEx,
+    customGoldFees,
+  ]);
+
+  // Handlers
+  const handleChangeFilters = useCallback(
+    (updater: (prev: RadarFilters) => RadarFilters) => {
+      setActivePresetId(null);
+      setFilters(updater);
+    },
+    []
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setActivePresetId(null);
+    setFilters(createDefaultFilters());
+    notify('Filters reset to default', 'info');
+  }, [notify]);
+
+  const handleToggleBaseCurrency = useCallback((itemId: string) => {
+    setActivePresetId(null);
+    setFilters((prev) => {
+      const exists = prev.selectedBaseCurrencies.includes(itemId);
+      const next = exists
+        ? prev.selectedBaseCurrencies.filter((id) => id !== itemId)
+        : [...prev.selectedBaseCurrencies, itemId];
+      return { ...prev, selectedBaseCurrencies: next };
+    });
+  }, []);
+
+  const handleChangeSort = useCallback((field: SortField) => {
+    setFilters((prev) => {
+      if (prev.sortField === field) {
+        return {
+          ...prev,
+          sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
+        };
+      }
+      return {
+        ...prev,
+        sortField: field,
+        sortDirection: field === 'totalGold' ? 'asc' : 'desc',
+      };
+    });
+  }, []);
+
+  const handleTogglePin = useCallback((loopKey: string) => {
+    setPinnedLoopKeys((prev) =>
+      prev.includes(loopKey)
+        ? prev.filter((k) => k !== loopKey)
+        : [...prev, loopKey]
+    );
+  }, []);
+
+  const handleUpdateLoopOverrides = useCallback(
+    (
+      loopKey: string,
+      updater: (prev: LoopOverrides | undefined) => LoopOverrides | undefined
+    ) => {
+      setLoopOverridesMap((prev) => {
+        const nextVal = updater(prev[loopKey]);
+        const copy = { ...prev };
+        if (!nextVal) {
+          delete copy[loopKey];
+        } else {
+          copy[loopKey] = nextVal;
+        }
+        return copy;
+      });
+    },
+    []
+  );
+
+  const handleResetLoopOverrides = useCallback((loopKey: string) => {
+    setLoopOverridesMap((prev) => {
+      if (!prev[loopKey]) return prev;
+      const copy = { ...prev };
+      delete copy[loopKey];
+      return copy;
+    });
+  }, []);
+
+  const handleClearAllPinnedAndEdited = useCallback(() => {
+    setPinnedLoopKeys([]);
+    setLoopOverridesMap({});
+    notify('Cleared all pinned and manually edited loops', 'info');
+  }, [notify]);
+
+  const handleUpdateData = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      const fresh = await fetchMarketSnapshot({ forceRefresh: true });
+      setSnapshot(fresh);
+      notify(
+        `Refreshed snapshot (${fresh.items.length} items · ${fresh.edges.length} edges)`,
+        'success'
+      );
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [notify]);
+
+  const handleResetMockCache = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      const fresh = await resetMockSnapshotCache();
+      setSnapshot(fresh);
+      setDevPopoverOpen(false);
+      notify('IndexedDB cache cleared and mock snapshot reloaded', 'success');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [notify]);
+
+  const handleCopyLink = useCallback(async () => {
+    const hash = encodeFiltersToHash(filters);
+    const url = `${window.location.origin}${window.location.pathname}${hash}`;
+    window.history.replaceState(null, '', hash);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      notify('Setup link copied to clipboard', 'success');
+    } catch {
+      notify('Updated URL hash with current setup', 'info');
+    }
+  }, [filters, notify]);
+
+  const handleSavePreset = useCallback(
+    (data: { id?: string; name: string; folderId: string; note?: string }) => {
+      if (data.id) {
+        setPresetStore((prev) => ({
+          ...prev,
+          presets: prev.presets.map((p) =>
+            p.id === data.id
+              ? {
+                  ...p,
+                  name: data.name,
+                  folderId: data.folderId,
+                  note: data.note,
+                }
+              : p
+          ),
+        }));
+        notify(`Updated preset "${data.name}"`, 'success');
+      } else {
+        const newPreset: SavedPreset = {
+          id: `preset_${Date.now()}`,
+          name: data.name,
+          folderId: data.folderId,
+          note: data.note,
+          createdAt: new Date().toISOString(),
+          filters: { ...filters, enabledCategories: { ...filters.enabledCategories } },
+        };
+        setPresetStore((prev) => ({
+          ...prev,
+          presets: [newPreset, ...prev.presets],
+        }));
+        setActivePresetId(newPreset.id);
+        notify(`Saved preset "${data.name}"`, 'success');
+      }
+    },
+    [filters, notify]
+  );
+
+  const handleLoadPreset = useCallback(
+    (preset: SavedPreset) => {
+      setFilters({
+        ...preset.filters,
+        enabledCategories: { ...preset.filters.enabledCategories },
+        selectedBaseCurrencies: [...preset.filters.selectedBaseCurrencies],
+      });
+      setActivePresetId(preset.id);
+      notify(`Loaded preset "${preset.name}"`, 'info');
+    },
+    [notify]
+  );
+
+  const handleDeletePreset = useCallback(
+    (presetId: string) => {
+      setPresetStore((prev) => ({
+        ...prev,
+        presets: prev.presets.filter((p) => p.id !== presetId),
+      }));
+      if (activePresetId === presetId) setActivePresetId(null);
+      notify('Preset deleted', 'info');
+    },
+    [activePresetId, notify]
+  );
+
+  const handleCreateFolder = useCallback(
+    (name: string) => {
+      const id = `folder_${Date.now()}`;
+      setPresetStore((prev) => ({
+        ...prev,
+        folders: [...prev.folders, { id, name, collapsed: false }],
+      }));
+      notify(`Created folder "${name}"`, 'success');
+    },
+    [notify]
+  );
+
+  const handleToggleFolder = useCallback((folderId: string) => {
+    setPresetStore((prev) => ({
+      ...prev,
+      folders: prev.folders.map((f) =>
+        f.id === folderId ? { ...f, collapsed: !f.collapsed } : f
+      ),
+    }));
+  }, []);
+
+  const handleDeleteFolder = useCallback(
+    (folderId: string) => {
+      setPresetStore((prev) => {
+        if (prev.folders.length <= 1) return prev;
+        const remainingFolders = prev.folders.filter((f) => f.id !== folderId);
+        const fallbackId = remainingFolders[0].id;
+        return {
+          folders: remainingFolders,
+          presets: prev.presets.map((p) =>
+            p.folderId === folderId ? { ...p, folderId: fallbackId } : p
+          ),
+        };
+      });
+      notify('Folder removed (presets moved to first folder)', 'info');
+    },
+    [notify]
+  );
+
+  const handleExportJson = useCallback(() => {
+    const json = JSON.stringify(presetStore, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `exileflip-presets-v${APP_VERSION}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Exported presets to .json', 'success');
+  }, [presetStore, notify]);
+
+  const handleImportJson = useCallback(
+    (rawText: string) => {
+      const imported = validateImportedPresetStore(rawText);
+      if (!imported) {
+        notify('Invalid presets JSON file', 'warning');
+        return;
+      }
+      setPresetStore(imported);
+      notify(`Imported ${imported.presets.length} presets`, 'success');
+    },
+    [notify]
+  );
+
+  const handleUpdateGoldFee = useCallback(
+    (itemId: string, fee: number | null) => {
+      setCustomGoldFees((prev) => {
+        const copy = { ...prev };
+        if (fee === null) {
+          delete copy[itemId];
+        } else {
+          copy[itemId] = fee;
+        }
+        return copy;
+      });
+    },
+    []
+  );
+
+  const handleResetAllGoldFees = useCallback(() => {
+    setCustomGoldFees({});
+    notify('Reset all Gold fees to default values', 'info');
+  }, [notify]);
+
+  const topLoop = scanResult.loops[0] ?? null;
+
+  return (
+    <div className="w-full max-w-[1920px] mx-auto flex min-h-screen bg-[#0b0d11] text-[#e5e7eb]">
+      {/* LEFT SIDEBAR: Saved Presets */}
+      <LeftPresetsSidebar
+        collapsed={uiPrefs.leftSidebarCollapsed}
+        onToggleCollapse={() =>
+          setUiPrefs((prev) => ({
+            ...prev,
+            leftSidebarCollapsed: !prev.leftSidebarCollapsed,
+          }))
+        }
+        presetStore={presetStore}
+        activePresetId={activePresetId}
+        onOpenSavePresetModal={(editing) =>
+          setPresetModalState({ open: true, editing: editing ?? null })
+        }
+        onLoadPreset={handleLoadPreset}
+        onDeletePreset={handleDeletePreset}
+        onCreateFolder={handleCreateFolder}
+        onToggleFolder={handleToggleFolder}
+        onDeleteFolder={handleDeleteFolder}
+        onExportJson={handleExportJson}
+        onImportJson={handleImportJson}
+      />
+
+      {/* CENTER COLUMN: Single Natural Browser Scroll */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        <CenterTopBar
+          leftSidebarCollapsed={uiPrefs.leftSidebarCollapsed}
+          onExpandLeftSidebar={() =>
+            setUiPrefs((prev) => ({ ...prev, leftSidebarCollapsed: false }))
+          }
+          snapshot={snapshot}
+          isRefreshing={isRefreshing}
+          hasBestLoop={Boolean(topLoop)}
+          onInspectBestLoop={() => {
+            if (topLoop) setSelectedLoopKey(topLoop.loopKey);
+          }}
+          onOpenGoldFees={() => setGoldFeeModalOpen(true)}
+          onCopyLink={handleCopyLink}
+          onOpenShareModal={() => setShareModalOpen(true)}
+          onOpenSavePreset={() =>
+            setPresetModalState({ open: true, editing: null })
+          }
+          onOpenHelp={() => setHelpModalOpen(true)}
+          onUpdateData={handleUpdateData}
+        />
+
+        <main className="flex-1 px-4 py-3 space-y-3">
+          <WorkspaceControlsBar
+            baseCurrencies={baseCurrencies}
+            selectedBaseCurrencies={filters.selectedBaseCurrencies}
+            routeSearch={filters.routeSearch}
+            pinnedAndEditedLoops={pinnedAndEditedLoops}
+            onToggleBaseCurrency={handleToggleBaseCurrency}
+            onChangeRouteSearch={(val) =>
+              handleChangeFilters((prev) => ({ ...prev, routeSearch: val }))
+            }
+            onOpenLoop={(key) => setSelectedLoopKey(key)}
+            onTogglePin={handleTogglePin}
+            onResetLoopOverrides={handleResetLoopOverrides}
+            onClearAllPinnedAndEdited={handleClearAllPinnedAndEdited}
+          />
+
+          <OpportunityTable
+            loops={scanResult.loops}
+            selectedLoopKey={selectedLoopKey}
+            pinnedSet={pinnedSet}
+            loopOverridesMap={loopOverridesMap}
+            sortField={filters.sortField}
+            sortDirection={filters.sortDirection}
+            isRefreshing={isRefreshing}
+            onChangeSort={handleChangeSort}
+            onSelectLoop={(key) => setSelectedLoopKey(key)}
+            onTogglePin={handleTogglePin}
+            onResetFilters={handleResetFilters}
+          />
+        </main>
+
+        {/* Subtle Center Footer matching ExileWeight */}
+        <footer className="mt-auto border-t border-[#1f2430] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#647084]">
+          <span>
+            Mock Market Snapshot · PoE 2 Arbitrage Radar · Not affiliated with
+            Grinding Gear Games
+          </span>
+
+          <div className="flex items-center gap-2.5">
+            <span className="num text-[#8b95a8]">v{APP_VERSION}</span>
+            <span className="text-[#2b3142]">|</span>
+            <button
+              type="button"
+              aria-expanded={devPopoverOpen}
+              onClick={() => setDevPopoverOpen((v) => !v)}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors cursor-pointer ${
+                devPopoverOpen
+                  ? 'bg-[#1a1f2b] text-[#e8b04b]'
+                  : 'text-[#8b95a8] hover:text-[#e5e7eb]'
+              }`}
+            >
+              <Terminal className="w-3 h-3" />
+              <span>Dev</span>
+              <ChevronUp
+                className={`w-3 h-3 transition-transform ${
+                  devPopoverOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+          </div>
+        </footer>
+      </div>
+
+      {/* RIGHT SIDEBAR: Arbitrage Engine & Quick Radar Filters */}
+      <RightEngineSidebar
+        filters={filters}
+        onChangeFilters={handleChangeFilters}
+        onResetFilters={handleResetFilters}
+        topLoop={topLoop}
+        diagnostics={scanResult.diagnostics}
+      />
+
+      {/* Slide-Over Chain Calculator Drawer */}
+      <ChainCalculatorDrawer
+        loop={activeDrawerLoop}
+        baselineLoop={activeBaselineLoop}
+        isPinned={Boolean(selectedLoopKey && pinnedSet.has(selectedLoopKey))}
+        overrides={
+          selectedLoopKey ? loopOverridesMap[selectedLoopKey] : undefined
+        }
+        defaultBudgetUnits={activeDefaultBudgetUnits}
+        onClose={() => setSelectedLoopKey(null)}
+        onTogglePin={handleTogglePin}
+        onUpdateOverrides={handleUpdateLoopOverrides}
+        onResetOverrides={handleResetLoopOverrides}
+        onNotify={notify}
+      />
+
+      {/* Modals & Upward Dev Popover */}
+      <GoldFeeModal
+        open={goldFeeModalOpen}
+        items={snapshot.items}
+        customGoldFees={customGoldFees}
+        onUpdateGoldFee={handleUpdateGoldFee}
+        onResetAllGoldFees={handleResetAllGoldFees}
+        onClose={() => setGoldFeeModalOpen(false)}
+      />
+
+      <HelpModal open={helpModalOpen} onClose={() => setHelpModalOpen(false)} />
+
+      <ShareModal
+        open={shareModalOpen}
+        filters={filters}
+        onClose={() => setShareModalOpen(false)}
+        onNotify={notify}
+      />
+
+      <PresetModal
+        open={presetModalState.open}
+        folders={presetStore.folders}
+        editingPreset={presetModalState.editing}
+        onSave={handleSavePreset}
+        onClose={() => setPresetModalState({ open: false, editing: null })}
+      />
+
+      <DevDiagnosticsPopover
+        open={devPopoverOpen}
+        snapshot={snapshot}
+        diagnostics={scanResult.diagnostics}
+        onClose={() => setDevPopoverOpen(false)}
+        onResetMockData={handleResetMockCache}
+      />
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) =>
+          setToasts((prev) => prev.filter((item) => item.id !== id))
+        }
+      />
+    </div>
+  );
+}

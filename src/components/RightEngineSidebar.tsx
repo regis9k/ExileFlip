@@ -1,0 +1,552 @@
+import React, { useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Code2, RotateCcw } from 'lucide-react';
+import {
+  ALL_CATEGORIES,
+  CATEGORY_LABELS,
+  type EngineDiagnostics,
+  type ItemCategory,
+  type LoopSimulationResult,
+  type MarketStrategy,
+  type RadarFilters,
+} from '../types/market';
+import { formatPct, formatSignedInt } from '../utils/formatters';
+import { FloatingTooltip } from './FloatingTooltip';
+
+interface RightEngineSidebarProps {
+  filters: RadarFilters;
+  onChangeFilters: (updater: (prev: RadarFilters) => RadarFilters) => void;
+  onResetFilters: () => void;
+  topLoop: LoopSimulationResult | null;
+  diagnostics: EngineDiagnostics;
+}
+
+const BUDGET_PRESETS = [
+  { label: '100', value: 100 },
+  { label: '300', value: 300 },
+  { label: '1k', value: 1000 },
+  { label: '5k', value: 5000 },
+] as const;
+
+const STRATEGY_OPTIONS: Array<{ id: MarketStrategy; label: string }> = [
+  { id: 'HYBRID_MAX_1_TRADE', label: 'Hybrid ≤1T' },
+  { id: 'ALVA_ONLY', label: 'Alva Only' },
+  { id: 'ANY', label: 'Any' },
+];
+
+const SORT_OPTIONS: Array<{ id: 'profitPer1kGold' | 'netProfit' | 'realRoiPct'; label: string }> = [
+  { id: 'profitPer1kGold', label: 'Profit/1k g' },
+  { id: 'netProfit', label: 'Net Profit' },
+  { id: 'realRoiPct', label: 'ROI %' },
+];
+
+export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
+  filters,
+  onChangeFilters,
+  onResetFilters,
+  topLoop,
+  diagnostics,
+}) => {
+  const [payloadExpanded, setPayloadExpanded] = useState(false);
+  const [limitTipRect, setLimitTipRect] = useState<DOMRect | null>(null);
+
+  const handleBudgetInput = (raw: string) => {
+    if (raw === '') {
+      onChangeFilters((prev) => ({ ...prev, budgetEx: 0 }));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    onChangeFilters((prev) => ({
+      ...prev,
+      budgetEx: Math.max(0, Math.min(1_000_000, Math.floor(parsed))),
+    }));
+  };
+
+  const handleMinLiqInput = (raw: string) => {
+    if (raw === '') {
+      onChangeFilters((prev) => ({ ...prev, minHourlyVolumeEx: 0 }));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    onChangeFilters((prev) => ({
+      ...prev,
+      minHourlyVolumeEx: Math.max(0, Math.floor(parsed)),
+    }));
+  };
+
+  const handleMaxGoldInput = (raw: string) => {
+    if (raw.trim() === '') {
+      onChangeFilters((prev) => ({ ...prev, maxGold: null }));
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    onChangeFilters((prev) => ({
+      ...prev,
+      maxGold: Math.max(0, Math.floor(parsed)),
+    }));
+  };
+
+  const toggleCategory = (cat: ItemCategory) => {
+    onChangeFilters((prev) => ({
+      ...prev,
+      enabledCategories: {
+        ...prev.enabledCategories,
+        [cat]: !prev.enabledCategories[cat],
+      },
+    }));
+  };
+
+  const setAllCategories = (enabled: boolean) => {
+    onChangeFilters((prev) => {
+      const next = { ...prev.enabledCategories };
+      for (const cat of ALL_CATEGORIES) {
+        next[cat] = enabled;
+      }
+      return { ...prev, enabledCategories: next };
+    });
+  };
+
+  const activeCategoryCount = ALL_CATEGORIES.filter(
+    (c) => filters.enabledCategories[c]
+  ).length;
+
+  const payloadPreviewJson = JSON.stringify(
+    {
+      mode: filters.executionMode,
+      maxSteps: filters.maxSteps,
+      budgetEx: filters.budgetEx,
+      strategy: filters.marketStrategy,
+      minLiqExH: filters.minHourlyVolumeEx,
+      maxGold: filters.maxGold,
+      bases: filters.selectedBaseCurrencies,
+      graph: {
+        items: diagnostics.totalItems,
+        edges: diagnostics.totalEdges,
+        eligible: diagnostics.eligibleEdges,
+      },
+    },
+    null,
+    2
+  );
+
+  return (
+    <aside
+      aria-label="Arbitrage Engine and Quick Filters"
+      className="w-[315px] shrink-0 sticky top-0 h-screen bg-[#0d1015] border-l border-[#1f2430] p-2.5 flex flex-col gap-2.5 overflow-y-auto"
+    >
+      {/* TOP CARD: ARBITRAGE ENGINE */}
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
+            ARBITRAGE ENGINE
+          </h2>
+          <span className="num text-[11px] text-[#8b95a8]">
+            {filters.maxSteps}-step DFS
+          </span>
+        </div>
+
+        {/* Execution Mode */}
+        <div className="space-y-1">
+          <div className="text-[11px] text-[#8b95a8]">Execution Mode</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              aria-pressed="true"
+              className="py-1 px-2 rounded border border-[#c88a2e] bg-[#241c0e] text-[#f3d18d] text-[11px] font-semibold whitespace-nowrap cursor-default"
+            >
+              Instant (Taker)
+            </button>
+            <div
+              onMouseEnter={(e) =>
+                setLimitTipRect(e.currentTarget.getBoundingClientRect())
+              }
+              onMouseLeave={() => setLimitTipRect(null)}
+              className="w-full"
+            >
+              <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                className="w-full py-1 px-2 rounded border border-[#1f2430] bg-[#0e1117] text-[#525c70] text-[11px] font-medium whitespace-nowrap cursor-not-allowed"
+              >
+                Limit (Soon)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Max Steps */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#8b95a8]">Max Steps</span>
+            <span className="num text-[#647084]">2–4 hops</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {([2, 3, 4] as const).map((steps) => {
+              const active = filters.maxSteps === steps;
+              return (
+                <button
+                  key={steps}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangeFilters((prev) => ({ ...prev, maxSteps: steps }))
+                  }
+                  className={`py-1 rounded border text-xs num font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#d99a38] border-[#e8b04b] text-[#0b0d11]'
+                      : 'bg-[#161a23] border-[#232836] text-[#cbd5e1] hover:border-[#374156]'
+                  }`}
+                >
+                  {steps}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Budget (Ex equiv.) */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="engine-budget-input"
+              className="text-[11px] text-[#8b95a8] whitespace-nowrap"
+            >
+              Budget (Ex equiv.)
+            </label>
+            <div className="relative flex items-center">
+              <input
+                id="engine-budget-input"
+                type="number"
+                min={0}
+                max={1000000}
+                value={filters.budgetEx === 0 ? '' : filters.budgetEx}
+                onChange={(e) => handleBudgetInput(e.target.value)}
+                placeholder="300"
+                className="w-[92px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 pr-7 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+              />
+              <span className="pointer-events-none absolute right-2 text-[10px] num text-[#647084]">
+                Ex
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {BUDGET_PRESETS.map((preset) => {
+              const active = filters.budgetEx === preset.value;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    onChangeFilters((prev) => ({ ...prev, budgetEx: preset.value }))
+                  }
+                  className={`py-1 rounded border text-[11px] num font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
+                      : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact Live KPI Strip */}
+        <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#1f2430]">
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+            <div className="text-[10px] text-[#647084] truncate">Matching</div>
+            <div
+              data-testid="kpi-matching-loops"
+              className="num text-xs font-semibold text-[#e5e7eb] mt-0.5"
+            >
+              {diagnostics.matchingLoops} loops
+            </div>
+          </div>
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+            <div className="text-[10px] text-[#647084] truncate">Top Net/ROI</div>
+            <div className="num text-xs font-semibold text-[#4ade80] mt-0.5 truncate">
+              {topLoop
+                ? `${formatSignedInt(topLoop.netProfit)} ${topLoop.startItem.shortName}`
+                : '—'}
+            </div>
+            {topLoop && (
+              <div className="num text-[10px] text-[#8b95a8] leading-tight">
+                {formatPct(topLoop.realRoiPct)}
+              </div>
+            )}
+          </div>
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+            <div className="text-[10px] text-[#647084] truncate">Calc Time</div>
+            <div className="num text-xs font-semibold text-[#94a3b8] mt-0.5">
+              {diagnostics.calcTimeMs.toFixed(1)} ms
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BOTTOM CARD: QUICK RADAR FILTERS */}
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 flex flex-col gap-2.5 flex-1 min-h-0">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
+            QUICK RADAR FILTERS
+          </h2>
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        {/* Market Strategy */}
+        <div className="space-y-1">
+          <div className="text-[11px] text-[#8b95a8]">Market Strategy</div>
+          <div className="grid grid-cols-3 gap-1">
+            {STRATEGY_OPTIONS.map((opt) => {
+              const active = filters.marketStrategy === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangeFilters((prev) => ({ ...prev, marketStrategy: opt.id }))
+                  }
+                  className={`py-1 px-1 rounded border text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
+                      : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Sort Order */}
+        <div className="space-y-1">
+          <div className="text-[11px] text-[#8b95a8]">Sort Order</div>
+          <div className="grid grid-cols-3 gap-1">
+            {SORT_OPTIONS.map((opt) => {
+              const active = filters.sortField === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangeFilters((prev) => ({
+                      ...prev,
+                      sortField: opt.id,
+                      sortDirection: 'desc',
+                    }))
+                  }
+                  className={`py-1 px-1 rounded border text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
+                      : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact 2-Column Numeric Grid */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <label
+              htmlFor="filter-min-liq"
+              className="block text-[11px] text-[#8b95a8] truncate"
+            >
+              Min Liq. (Ex/h)
+            </label>
+            <input
+              id="filter-min-liq"
+              type="number"
+              min={0}
+              value={filters.minHourlyVolumeEx}
+              onChange={(e) => handleMinLiqInput(e.target.value)}
+              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="filter-max-gold"
+              className="block text-[11px] text-[#8b95a8] truncate"
+            >
+              Max Gold
+            </label>
+            <input
+              id="filter-max-gold"
+              type="number"
+              min={0}
+              value={filters.maxGold === null ? '' : filters.maxGold}
+              onChange={(e) => handleMaxGoldInput(e.target.value)}
+              placeholder="Any"
+              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 text-xs num text-[#e5e7eb] placeholder:text-[#525c70] focus:border-[#d99a38] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Compact 2-Column Toggles */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={filters.profitableOnly}
+            onClick={() =>
+              onChangeFilters((prev) => ({
+                ...prev,
+                profitableOnly: !prev.profitableOnly,
+              }))
+            }
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              filters.profitableOnly
+                ? 'border-[#1a543a] bg-[#0d2219] text-[#4ade80]'
+                : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
+            }`}
+          >
+            <span
+              className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+                filters.profitableOnly
+                  ? 'border-[#4ade80] bg-[#166534] text-white'
+                  : 'border-[#374156] bg-[#0b0d11]'
+              }`}
+            >
+              {filters.profitableOnly && <Check className="w-2.5 h-2.5" />}
+            </span>
+            <span className="truncate">Profitable Only</span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={filters.hideLiquidityWarnings}
+            onClick={() =>
+              onChangeFilters((prev) => ({
+                ...prev,
+                hideLiquidityWarnings: !prev.hideLiquidityWarnings,
+              }))
+            }
+            className={`px-2 py-1.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+              filters.hideLiquidityWarnings
+                ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
+                : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
+            }`}
+          >
+            <span
+              className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+                filters.hideLiquidityWarnings
+                  ? 'border-[#e8b04b] bg-[#854d0e] text-white'
+                  : 'border-[#374156] bg-[#0b0d11]'
+              }`}
+            >
+              {filters.hideLiquidityWarnings && <Check className="w-2.5 h-2.5" />}
+            </span>
+            <span className="truncate">Hide Liq. Warn</span>
+          </button>
+        </div>
+
+        {/* Item Categories 2-Column Fixed-Width Grid */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#8b95a8]">
+              Item Categories{' '}
+              <span className="num text-[#647084]">
+                ({activeCategoryCount}/{ALL_CATEGORIES.length})
+              </span>
+            </span>
+            <div className="flex items-center gap-2 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setAllCategories(true)}
+                className="text-[#8b95a8] hover:text-[#e8b04b] cursor-pointer"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllCategories(false)}
+                className="text-[#8b95a8] hover:text-[#f87171] cursor-pointer"
+              >
+                None
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {ALL_CATEGORIES.map((cat) => {
+              const active = filters.enabledCategories[cat];
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleCategory(cat)}
+                  className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#374156] bg-[#181d29] text-[#e5e7eb]'
+                      : 'border-[#1d222e] bg-[#0e1117] text-[#525c70] hover:text-[#8b95a8]'
+                  }`}
+                >
+                  <span className="truncate">{CATEGORY_LABELS[cat]}</span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      active ? 'bg-[#d99a38]' : 'bg-[#2b3142]'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Pinned Bottom 1-Line Collapsed Bar: Graph / Payload Preview */}
+        <div className="mt-auto pt-2 border-t border-[#1f2430]">
+          <button
+            type="button"
+            onClick={() => setPayloadExpanded((v) => !v)}
+            aria-expanded={payloadExpanded}
+            className="w-full py-1 px-1.5 rounded hover:bg-[#161a23] flex items-center justify-between text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              {payloadExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+              )}
+              <Code2 className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+              <span className="truncate">Graph / Payload Preview</span>
+            </span>
+            <span className="num text-[10px] text-[#647084] shrink-0">
+              {diagnostics.eligibleEdges}/{diagnostics.totalEdges} e
+            </span>
+          </button>
+
+          {payloadExpanded && (
+            <pre className="mt-1.5 max-h-36 overflow-auto rounded border border-[#232836] bg-[#0b0d11] p-2 text-[10px] num text-[#94a3b8] leading-relaxed">
+              {payloadPreviewJson}
+            </pre>
+          )}
+        </div>
+      </section>
+
+      <FloatingTooltip anchorRect={limitTipRect} placement="left" maxWidth={230}>
+        <div className="text-[11px] text-[#cbd5e1]">
+          <span className="font-semibold text-[#e8b04b]">Limit (Maker) Mode</span>{' '}
+          scans bid/ask orderbook spreads. Scheduled for Stage 2 live API integration.
+        </div>
+      </FloatingTooltip>
+    </aside>
+  );
+};
