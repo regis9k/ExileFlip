@@ -34,10 +34,14 @@ export interface MarketSnapshotResponse {
   diagnostics: MarketDiagnostics;
 }
 
-const USER_AGENT = 'ExileFlip/1.002 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.003 (PoE2 Arbitrage Radar)';
 const REQUEST_TIMEOUT_MS = 8000;
+const DETAILS_TIMEOUT_MS = 4000;
 const PROBE_TIMEOUT_MS = 5000;
-const MAX_SAMPLE_PAYLOAD_BYTES = 3000;
+const DETAILS_BATCH_SIZE = 10;
+const DETAILS_TARGET_LIMIT = 30;
+const MAX_SAMPLE_PAYLOAD_BYTES = 2500;
+const MAX_OUTLIER_LOG_RATIO = Math.log(4);
 
 export const FALLBACK_LEAGUES = [
   'Forbidden Rites',
@@ -48,23 +52,20 @@ export const FALLBACK_LEAGUES = [
   'Hardcore',
 ];
 
+// Only the 9 confirmed working poe.ninja PoE 2 exchange overview slugs
 export const POENINJA_CATEGORIES: Array<{
   upstream: string;
   category: ItemCategory;
 }> = [
   { upstream: 'Currency', category: 'currency' },
+  { upstream: 'Expedition', category: 'fragments' },
   { upstream: 'Fragments', category: 'fragments' },
-  { upstream: 'Essences', category: 'essences' },
-  { upstream: 'Delirium', category: 'distilled' },
-  { upstream: 'Runes', category: 'runes' },
-  { upstream: 'Ritual', category: 'omens' },
-  { upstream: 'Ultimatum', category: 'runes' },
   { upstream: 'Breach', category: 'catalysts' },
-  { upstream: 'Expedition', category: 'currency' },
-  { upstream: 'Talismans', category: 'runes' },
+  { upstream: 'Delirium', category: 'distilled' },
   { upstream: 'SoulCores', category: 'runes' },
-  { upstream: 'Omens', category: 'omens' },
-  { upstream: 'Catalysts', category: 'catalysts' },
+  { upstream: 'Essences', category: 'essences' },
+  { upstream: 'Ritual', category: 'omens' },
+  { upstream: 'Runes', category: 'runes' },
 ];
 
 const BASE_CURRENCY_META: Record<
@@ -202,6 +203,14 @@ export function slugifyItemId(name: string): string {
   );
 }
 
+function slugifyDetailsId(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 export function makeShortName(name: string): string {
   const lower = name.trim().toLowerCase();
   if (BASE_CURRENCY_META[lower]) return BASE_CURRENCY_META[lower].shortName;
@@ -282,10 +291,43 @@ function estimateGoldFee(
   );
 }
 
+/**
+ * Direction sanity safeguard for pair rates:
+ * Compares candidateRate vs 1/candidateRate against expectedRate in log-space,
+ * picking the closer orientation and rejecting corrupted outliers (> 4x off).
+ */
+export function orientRateWithSanityCheck(
+  candidateRate: number,
+  expectedRate: number
+): number | null {
+  if (
+    !Number.isFinite(candidateRate) ||
+    candidateRate <= 0 ||
+    !Number.isFinite(expectedRate) ||
+    expectedRate <= 0
+  ) {
+    return null;
+  }
+
+  const directErr = Math.abs(Math.log(candidateRate / expectedRate));
+  const invRate = 1 / candidateRate;
+  const invErr = Math.abs(Math.log(invRate / expectedRate));
+
+  const bestRate = directErr <= invErr ? candidateRate : invRate;
+  const bestErr = Math.min(directErr, invErr);
+
+  if (!Number.isFinite(bestErr) || bestErr > MAX_OUTLIER_LOG_RATIO) {
+    return null;
+  }
+  return bestRate;
+}
+
 export interface ParsedUpstreamRecord {
   id: string;
   name: string;
-  upstreamId?: string;
+  poeNinjaId?: string;
+  detailsId?: string;
+  overviewType?: string;
   category: ItemCategory;
   refPriceEx: number;
   hourlyVolumeEx: number;
@@ -295,6 +337,17 @@ export interface ParsedUpstreamRecord {
   /** Optional explicit dual-side rates against Divine hub (only if independently quoted) */
   buyFromDivRate?: number;
   sellToDivRate?: number;
+}
+
+export interface ParsedRealPair {
+  fromId: string;
+  toId: string;
+  /** Output units of `toId` per 1 unit of `fromId` */
+  rate: number;
+  /** Optional distinct reverse rate (`toId` -> `fromId`) when separate bid/ask exists */
+  reverseRate?: number;
+  isDualSide: boolean;
+  hourlyVolumeEx: number;
 }
 
 interface RawNinjaLine {
@@ -312,68 +365,91 @@ interface RawNinjaLine {
   detailsId?: string;
 }
 
+interface RawNinjaItemMeta {
+  id?: string;
+  name?: string;
+  detailsId?: string;
+}
+
 interface RawNinjaPayload {
   core?: {
     primary?: string;
     rates?: Record<string, number>;
-    items?: Array<{ id?: string; name?: string }>;
+    items?: RawNinjaItemMeta[];
   };
-  items?: Array<{ id?: string; name?: string; detailsId?: string }>;
+  items?: RawNinjaItemMeta[];
   currencyDetails?: Array<{ id?: number; name?: string; tradeId?: string }>;
   lines?: RawNinjaLine[];
 }
 
+export function extractExPerPrimary(payload: unknown): number {
+  if (!payload || typeof payload !== 'object') return 1;
+  const data = payload as RawNinjaPayload;
+  const primaryId = (data.core?.primary ?? 'exalted').toLowerCase();
+  if (primaryId === 'exalted' || primaryId === 'exalted-orb') {
+    return 1;
+  }
+  const rates = data.core?.rates ?? {};
+  const exRate = rates.exalted ?? rates['exalted-orb'];
+  if (typeof exRate === 'number' && Number.isFinite(exRate) && exRate > 0) {
+    return exRate;
+  }
+  if (primaryId === 'divine' || primaryId === 'divine-orb') return 350;
+  if (primaryId === 'chaos' || primaryId === 'chaos-orb') return 10;
+  return 1;
+}
+
 export function parsePoeNinjaCategory(
   payload: unknown,
-  fallbackCategory: ItemCategory
+  fallbackCategory: ItemCategory,
+  overviewType?: string
 ): ParsedUpstreamRecord[] {
   if (!payload || typeof payload !== 'object') return [];
   const data = payload as RawNinjaPayload;
   const lines = Array.isArray(data.lines) ? data.lines : [];
   if (lines.length === 0) return [];
 
-  const nameById = new Map<string, string>();
-  if (Array.isArray(data.items)) {
-    for (const it of data.items) {
-      if (it && typeof it.id === 'string' && typeof it.name === 'string') {
-        nameById.set(it.id, it.name);
-      }
+  const metaById = new Map<string, { name?: string; detailsId?: string }>();
+  const registerMeta = (list?: RawNinjaItemMeta[]) => {
+    if (!Array.isArray(list)) return;
+    for (const it of list) {
+      if (!it || typeof it.id !== 'string') continue;
+      const prev = metaById.get(it.id) ?? {};
+      metaById.set(it.id, {
+        name: typeof it.name === 'string' ? it.name : prev.name,
+        detailsId: typeof it.detailsId === 'string' ? it.detailsId : prev.detailsId,
+      });
     }
-  }
-  if (Array.isArray(data.core?.items)) {
-    for (const it of data.core.items) {
-      if (it && typeof it.id === 'string' && typeof it.name === 'string') {
-        nameById.set(it.id, it.name);
-      }
-    }
-  }
+  };
+  registerMeta(data.core?.items);
+  registerMeta(data.items);
 
-  // Convert primary currency into Exalted multiplier
   const primaryId = (data.core?.primary ?? 'exalted').toLowerCase();
-  const rates = data.core?.rates ?? {};
-  let primaryToEx = 1;
-  if (primaryId === 'divine' || primaryId === 'divine-orb') {
-    const exPerDiv = rates.exalted ?? rates['exalted-orb'] ?? 150;
-    primaryToEx = Number.isFinite(exPerDiv) && exPerDiv > 0 ? exPerDiv : 150;
-  } else if (primaryId === 'chaos' || primaryId === 'chaos-orb') {
-    const exPerChaos = rates.exalted ?? rates['exalted-orb'] ?? 4;
-    primaryToEx = Number.isFinite(exPerChaos) && exPerChaos > 0 ? exPerChaos : 4;
-  }
+  const isPrimaryDivine = primaryId === 'divine' || primaryId === 'divine-orb';
+  const exPerPrimary = extractExPerPrimary(data);
 
   const parsed: ParsedUpstreamRecord[] = [];
+  const seenIds = new Set<string>();
 
   for (const line of lines) {
     if (!line || typeof line !== 'object') continue;
+    const meta = line.id ? metaById.get(line.id) : undefined;
     const rawName =
       line.currencyTypeName ??
       line.name ??
-      (line.id ? nameById.get(line.id) : undefined) ??
+      meta?.name ??
       line.id;
 
     if (!rawName || typeof rawName !== 'string') continue;
 
-    const id = slugifyItemId(rawName);
-    const category = inferCategory(rawName, fallbackCategory);
+    const cleanName = rawName.trim();
+    const id = slugifyItemId(cleanName);
+    const category = inferCategory(cleanName, fallbackCategory);
+    const poeNinjaId = typeof line.id === 'string' ? line.id : undefined;
+    const detailsId =
+      (typeof meta?.detailsId === 'string' && meta.detailsId.trim()) ||
+      (typeof line.detailsId === 'string' && line.detailsId.trim()) ||
+      slugifyDetailsId(cleanName);
 
     let refPriceEx = 0;
     let buyFromExRate: number | undefined;
@@ -383,9 +459,9 @@ export function parsePoeNinjaCategory(
       typeof line.exaltedValue === 'number' && line.exaltedValue > 0
         ? line.exaltedValue
         : typeof line.primaryValue === 'number' && line.primaryValue > 0
-          ? line.primaryValue * primaryToEx
+          ? line.primaryValue * exPerPrimary
           : typeof line.chaosEquivalent === 'number' && line.chaosEquivalent > 0
-            ? line.chaosEquivalent * primaryToEx
+            ? line.chaosEquivalent * exPerPrimary
             : 0;
 
     const receiveVal =
@@ -398,18 +474,18 @@ export function parsePoeNinjaCategory(
         : undefined;
 
     if (receiveVal !== undefined && payVal !== undefined) {
-      sellToExRate = receiveVal * primaryToEx;
-      const directBuyCostEx = primaryToEx / payVal;
+      sellToExRate = receiveVal * exPerPrimary;
+      const directBuyCostEx = exPerPrimary / payVal;
       const ratioDirect =
         Math.abs(directBuyCostEx - sellToExRate) /
         Math.max(sellToExRate, 1e-6);
-      const invertedBuyCostEx = payVal * primaryToEx;
+      const invertedBuyCostEx = payVal * exPerPrimary;
       const ratioInv =
         Math.abs(invertedBuyCostEx - sellToExRate) /
         Math.max(sellToExRate, 1e-6);
 
       if (ratioDirect <= ratioInv) {
-        buyFromExRate = payVal / primaryToEx;
+        buyFromExRate = payVal / exPerPrimary;
         refPriceEx = (sellToExRate + directBuyCostEx) / 2;
       } else {
         buyFromExRate = 1 / invertedBuyCostEx;
@@ -419,9 +495,13 @@ export function parsePoeNinjaCategory(
       refPriceEx = rawPrimaryVal;
     }
 
+    // Pin Exalted Orb to 1 Ex and Divine Orb to exPerPrimary when primary is divine
     if (id === 'exalted') {
       refPriceEx = 1;
+    } else if (id === 'divine' && isPrimaryDivine && exPerPrimary > 1) {
+      refPriceEx = exPerPrimary;
     }
+
     if (!Number.isFinite(refPriceEx) || refPriceEx <= 0) continue;
 
     let hourlyVolumeEx = 0;
@@ -429,7 +509,7 @@ export function parsePoeNinjaCategory(
       typeof line.volumePrimaryValue === 'number' &&
       line.volumePrimaryValue > 0
     ) {
-      hourlyVolumeEx = (line.volumePrimaryValue * primaryToEx) / 24;
+      hourlyVolumeEx = line.volumePrimaryValue * exPerPrimary;
     } else {
       const count = (line.receive?.count ?? 0) + (line.pay?.count ?? 0);
       hourlyVolumeEx =
@@ -438,10 +518,13 @@ export function parsePoeNinjaCategory(
           : Math.max(60, refPriceEx * 4);
     }
 
+    seenIds.add(id);
     parsed.push({
       id,
-      name: rawName.trim(),
-      upstreamId: line.id ?? line.detailsId,
+      name: cleanName,
+      poeNinjaId,
+      detailsId,
+      overviewType,
       category,
       refPriceEx,
       hourlyVolumeEx: Math.max(1, Math.round(hourlyVolumeEx)),
@@ -450,7 +533,420 @@ export function parsePoeNinjaCategory(
     });
   }
 
+  // In poe.ninja PoE 2 Currency overview, the primary currency (Divine Orb) may live
+  // only in `core.items` and not in `lines`. Ensure Divine Orb is registered when present.
+  if (isPrimaryDivine && !seenIds.has('divine')) {
+    const divMeta = metaById.get('divine') ?? metaById.get('divine-orb');
+    if (divMeta || overviewType === 'Currency') {
+      const maxLineVol = parsed.reduce(
+        (acc, r) => Math.max(acc, r.hourlyVolumeEx),
+        10_000
+      );
+      parsed.push({
+        id: 'divine',
+        name: divMeta?.name ?? 'Divine Orb',
+        poeNinjaId: 'divine',
+        detailsId: divMeta?.detailsId ?? 'divine-orb',
+        overviewType: overviewType ?? 'Currency',
+        category: 'currency',
+        refPriceEx: exPerPrimary,
+        hourlyVolumeEx: Math.max(10_000, Math.round(maxLineVol)),
+      });
+    }
+  }
+
   return parsed;
+}
+
+/**
+ * Deduplicates parsed records by canonical ID while preserving richest metadata
+ * (`poeNinjaId`, `detailsId`, `overviewType`, max hourlyVolumeEx).
+ */
+export function mergeUpstreamRecords(
+  records: ParsedUpstreamRecord[]
+): Map<string, ParsedUpstreamRecord> {
+  const merged = new Map<string, ParsedUpstreamRecord>();
+  for (const rec of records) {
+    const existing = merged.get(rec.id);
+    if (!existing) {
+      merged.set(rec.id, { ...rec });
+    } else {
+      const preferIncomingMeta =
+        !existing.detailsId ||
+        (rec.overviewType === 'Currency' && existing.overviewType !== 'Currency');
+      merged.set(rec.id, {
+        ...existing,
+        poeNinjaId: preferIncomingMeta
+          ? (rec.poeNinjaId ?? existing.poeNinjaId)
+          : (existing.poeNinjaId ?? rec.poeNinjaId),
+        detailsId: preferIncomingMeta
+          ? (rec.detailsId ?? existing.detailsId)
+          : (existing.detailsId ?? rec.detailsId),
+        overviewType: preferIncomingMeta
+          ? (rec.overviewType ?? existing.overviewType)
+          : (existing.overviewType ?? rec.overviewType),
+        hourlyVolumeEx: Math.max(existing.hourlyVolumeEx, rec.hourlyVolumeEx),
+        buyFromExRate: existing.buyFromExRate ?? rec.buyFromExRate,
+        sellToExRate: existing.sellToExRate ?? rec.sellToExRate,
+        buyFromDivRate: existing.buyFromDivRate ?? rec.buyFromDivRate,
+        sellToDivRate: existing.sellToDivRate ?? rec.sellToDivRate,
+      });
+    }
+  }
+  return merged;
+}
+
+const GUARANTEED_DETAILS_IDS = [
+  'exalted-orb',
+  'chaos-orb',
+  'orb-of-alchemy',
+  'vaal-orb',
+  'divine-orb',
+];
+
+const GUARANTEED_CANONICAL_IDS = [
+  'exalted',
+  'chaos',
+  'alchemy',
+  'vaal',
+  'divine',
+];
+
+const DIVERSITY_CATEGORIES: ItemCategory[] = [
+  'essences',
+  'catalysts',
+  'omens',
+  'distilled',
+  'fragments',
+  'runes',
+];
+
+/**
+ * Selects the top liquid items (default 30) for `poe.ninja` details fetching.
+ * Always guarantees core currency anchors (`exalted-orb`, `chaos-orb`,
+ * `orb-of-alchemy`, `vaal-orb`, `divine-orb`) plus top items across non-currency
+ * categories, filling remaining slots by descending `hourlyVolumeEx`.
+ */
+export function selectTopLiquidForDetails(
+  records: ParsedUpstreamRecord[],
+  limit = DETAILS_TARGET_LIMIT
+): ParsedUpstreamRecord[] {
+  const merged = mergeUpstreamRecords(records);
+  const eligible = Array.from(merged.values()).filter(
+    (r) =>
+      typeof r.detailsId === 'string' &&
+      r.detailsId.length > 0 &&
+      typeof r.overviewType === 'string' &&
+      r.overviewType.length > 0
+  );
+
+  if (eligible.length === 0 || limit <= 0) return [];
+
+  const sortedByVol = [...eligible].sort(
+    (a, b) => b.hourlyVolumeEx - a.hourlyVolumeEx
+  );
+
+  const selected: ParsedUpstreamRecord[] = [];
+  const chosenIds = new Set<string>();
+
+  const pick = (rec: ParsedUpstreamRecord | undefined) => {
+    if (!rec || chosenIds.has(rec.id) || selected.length >= limit) return;
+    chosenIds.add(rec.id);
+    selected.push(rec);
+  };
+
+  // 1. Guaranteed currency anchors
+  for (let i = 0; i < GUARANTEED_DETAILS_IDS.length; i++) {
+    const dId = GUARANTEED_DETAILS_IDS[i];
+    const cId = GUARANTEED_CANONICAL_IDS[i];
+    const match = eligible.find(
+      (r) => r.detailsId?.toLowerCase() === dId || r.id === cId
+    );
+    pick(match);
+  }
+
+  // 2. Top 2 most liquid items from each non-currency category for cross-category loops
+  for (const cat of DIVERSITY_CATEGORIES) {
+    let catPicked = 0;
+    for (const rec of sortedByVol) {
+      if (rec.category !== cat) continue;
+      if (!chosenIds.has(rec.id)) {
+        pick(rec);
+        catPicked++;
+        if (catPicked >= 2) break;
+      }
+    }
+  }
+
+  // 3. Fill remaining slots by descending hourlyVolumeEx
+  for (const rec of sortedByVol) {
+    if (selected.length >= limit) break;
+    pick(rec);
+  }
+
+  return selected;
+}
+
+function asPositiveNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+  if (typeof val === 'string' && val.trim().length > 0) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+function extractNumericField(
+  obj: Record<string, unknown>,
+  keys: string[]
+): number | null {
+  for (const k of keys) {
+    const raw = obj[k];
+    const direct = asPositiveNumber(raw);
+    if (direct !== null) return direct;
+    if (raw && typeof raw === 'object') {
+      const nested = raw as Record<string, unknown>;
+      const nestedNum =
+        asPositiveNumber(nested.value) ??
+        asPositiveNumber(nested.rate) ??
+        asPositiveNumber(nested.price);
+      if (nestedNum !== null) return nestedNum;
+    }
+  }
+  return null;
+}
+
+/**
+ * Defensively parses real per-pair ALVA exchange rates from a `poe.ninja`
+ * `/economy/exchange/current/details` response for `subjectRec`.
+ * Applies log-space direction sanity check against `refPriceEx(from) / refPriceEx(to)`
+ * and discards corrupted outliers (> 4x off).
+ */
+export function parsePoeNinjaDetailsPairs(
+  payload: unknown,
+  subjectRec: ParsedUpstreamRecord,
+  recordByCanonicalId: Map<string, ParsedUpstreamRecord>,
+  canonicalIdLookup: Map<string, string>,
+  exPerPrimary: number
+): ParsedRealPair[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as Record<string, unknown>;
+
+  // Locate pairs container defensively (`pairs`, `core.pairs`, `item.pairs`, `exchangePairs`)
+  const rawPairsContainer =
+    root.pairs ??
+    (root.core && typeof root.core === 'object'
+      ? (root.core as Record<string, unknown>).pairs
+      : undefined) ??
+    (root.item && typeof root.item === 'object'
+      ? (root.item as Record<string, unknown>).pairs
+      : undefined) ??
+    root.exchangePairs;
+
+  if (!rawPairsContainer || typeof rawPairsContainer !== 'object') return [];
+
+  const entries: Array<{ hintKey?: string; obj: Record<string, unknown> }> = [];
+  if (Array.isArray(rawPairsContainer)) {
+    for (const entry of rawPairsContainer) {
+      if (entry && typeof entry === 'object') {
+        entries.push({ obj: entry as Record<string, unknown> });
+      }
+    }
+  } else {
+    for (const [k, v] of Object.entries(
+      rawPairsContainer as Record<string, unknown>
+    )) {
+      if (v && typeof v === 'object') {
+        entries.push({ hintKey: k, obj: v as Record<string, unknown> });
+      } else {
+        const directRate = asPositiveNumber(v);
+        if (directRate !== null) {
+          entries.push({ hintKey: k, obj: { id: k, rate: directRate } });
+        }
+      }
+    }
+  }
+
+  const resolveCounterpartyId = (
+    obj: Record<string, unknown>,
+    hintKey?: string
+  ): string | null => {
+    const candidates: string[] = [];
+    const nestedItem =
+      obj.item && typeof obj.item === 'object'
+        ? (obj.item as Record<string, unknown>)
+        : undefined;
+    const nestedCurrency =
+      obj.currency && typeof obj.currency === 'object'
+        ? (obj.currency as Record<string, unknown>)
+        : undefined;
+
+    for (const val of [
+      obj.id,
+      obj.detailsId,
+      obj.currencyId,
+      obj.targetId,
+      obj.pairId,
+      typeof obj.currency === 'string' ? obj.currency : undefined,
+      obj.name,
+      nestedItem?.id,
+      nestedItem?.detailsId,
+      nestedItem?.name,
+      nestedCurrency?.id,
+      nestedCurrency?.detailsId,
+      nestedCurrency?.name,
+      hintKey,
+    ]) {
+      if (typeof val === 'string' && val.trim().length > 0) {
+        candidates.push(val.trim().toLowerCase());
+      }
+    }
+
+    for (const key of candidates) {
+      const found = canonicalIdLookup.get(key);
+      if (found && found !== subjectRec.id) {
+        return found;
+      }
+      const slugged = slugifyItemId(key);
+      if (recordByCanonicalId.has(slugged) && slugged !== subjectRec.id) {
+        return slugged;
+      }
+    }
+    return null;
+  };
+
+  const results: ParsedRealPair[] = [];
+
+  for (const { hintKey, obj } of entries) {
+    const counterId = resolveCounterpartyId(obj, hintKey);
+    if (!counterId) continue;
+
+    const counterRec = recordByCanonicalId.get(counterId);
+    if (!counterRec) continue;
+
+    const expectedSubToCounter = subjectRec.refPriceEx / counterRec.refPriceEx;
+    const expectedCounterToSub = counterRec.refPriceEx / subjectRec.refPriceEx;
+
+    // Pair hourly volume in Ex
+    const rawVolPrimary = asPositiveNumber(obj.volumePrimaryValue);
+    const rawVolGeneric = asPositiveNumber(obj.hourlyVolumeEx);
+    const pairVolumeEx =
+      rawVolPrimary !== null
+        ? Math.max(1, Math.round(rawVolPrimary * exPerPrimary))
+        : rawVolGeneric !== null
+          ? Math.max(1, Math.round(rawVolGeneric))
+          : Math.max(
+              1,
+              Math.round(
+                Math.min(subjectRec.hourlyVolumeEx, counterRec.hourlyVolumeEx)
+              )
+            );
+
+    // Check for explicit dual-side quotes (receive/pay, bid/ask, sell/buy)
+    const sellSideRaw = extractNumericField(obj, [
+      'receive',
+      'bid',
+      'sell',
+      'sellRate',
+      'bidRate',
+      'outRate',
+    ]);
+    const buySideRaw = extractNumericField(obj, [
+      'pay',
+      'ask',
+      'buy',
+      'buyRate',
+      'askRate',
+      'inRate',
+    ]);
+
+    if (sellSideRaw !== null && buySideRaw !== null) {
+      const orientedSubToCounter = orientRateWithSanityCheck(
+        sellSideRaw,
+        expectedSubToCounter
+      );
+      const orientedCounterToSub = orientRateWithSanityCheck(
+        buySideRaw,
+        expectedCounterToSub
+      );
+
+      if (orientedSubToCounter !== null && orientedCounterToSub !== null) {
+        // Ensure bid/ask orientation doesn't invert a spread when both raw numbers
+        // were quoted in the same unit (e.g., bid=355, ask=362 in Ex/Div ->
+        // selling Div gets 355 Ex, buying Div costs 362 Ex -> 1/362 Div/Ex).
+        let finalSubToCounter = orientedSubToCounter;
+        let finalCounterToSub = orientedCounterToSub;
+        const roundTrip = finalSubToCounter * finalCounterToSub;
+        if (roundTrip > 1.001) {
+          // Check if swapping sell/buy raw values produces a normal spread <= 1
+          const altSubToCounter = orientRateWithSanityCheck(
+            buySideRaw,
+            expectedSubToCounter
+          );
+          const altCounterToSub = orientRateWithSanityCheck(
+            sellSideRaw,
+            expectedCounterToSub
+          );
+          if (
+            altSubToCounter !== null &&
+            altCounterToSub !== null &&
+            altSubToCounter * altCounterToSub <= 1.001
+          ) {
+            finalSubToCounter = altSubToCounter;
+            finalCounterToSub = altCounterToSub;
+          }
+        }
+
+        const isDistinctDual =
+          Math.abs(finalSubToCounter * finalCounterToSub - 1) > 1e-6;
+        results.push({
+          fromId: subjectRec.id,
+          toId: counterId,
+          rate: finalSubToCounter,
+          reverseRate: finalCounterToSub,
+          isDualSide: isDistinctDual,
+          hourlyVolumeEx: pairVolumeEx,
+        });
+        continue;
+      }
+    }
+
+    // Single pair quote (`rate`, `value`, `price`, `exchangeRate`, `primaryValue`, or latest history point)
+    let singleRaw = extractNumericField(obj, [
+      'rate',
+      'value',
+      'price',
+      'exchangeRate',
+      'ratio',
+      'primaryValue',
+    ]);
+
+    if (singleRaw === null && Array.isArray(obj.history) && obj.history.length > 0) {
+      const latest = obj.history[obj.history.length - 1];
+      if (latest && typeof latest === 'object') {
+        singleRaw = extractNumericField(latest as Record<string, unknown>, [
+          'rate',
+          'value',
+          'price',
+        ]);
+      }
+    }
+
+    if (singleRaw === null) continue;
+
+    const oriented = orientRateWithSanityCheck(singleRaw, expectedSubToCounter);
+    if (oriented === null) continue;
+
+    results.push({
+      fromId: subjectRec.id,
+      toId: counterId,
+      rate: oriented,
+      isDualSide: false,
+      hourlyVolumeEx: pairVolumeEx,
+    });
+  }
+
+  return results;
 }
 
 /**
@@ -540,41 +1036,32 @@ export function parsePoeTrade2Leagues(payload: unknown): {
 
 /**
  * Builds the live Alva graph strictly from genuinely reported upstream quotes.
- * Does NOT synthesize Item <-> Divine or Item <-> Chaos cross-edges by dividing
- * Exalted midpoints when no independent pair quote exists.
+ * Real per-pair edges from `details` take priority; overview fallback edges
+ * (`exalted <-> item`) are emitted ONLY for directed pairs not already covered
+ * by a real `details` pair. Never synthesizes cross-edges.
  */
 export function buildLiveGraph(
   records: ParsedUpstreamRecord[],
-  fetchedAt: string
+  fetchedAt: string,
+  realPairs: ParsedRealPair[] = []
 ): {
   items: Item[];
   edges: MarketEdge[];
+  realPairEdges: number;
   dualSideEdges: number;
+  overviewFallbackEdges: number;
   synthesizedEdges: number;
 } {
-  // Deduplicate overlapping category slugs by canonical ID
-  const merged = new Map<string, ParsedUpstreamRecord>();
-  for (const rec of records) {
-    const existing = merged.get(rec.id);
-    if (!existing) {
-      merged.set(rec.id, { ...rec });
-    } else {
-      merged.set(rec.id, {
-        ...existing,
-        hourlyVolumeEx: Math.max(existing.hourlyVolumeEx, rec.hourlyVolumeEx),
-        buyFromExRate: existing.buyFromExRate ?? rec.buyFromExRate,
-        sellToExRate: existing.sellToExRate ?? rec.sellToExRate,
-        buyFromDivRate: existing.buyFromDivRate ?? rec.buyFromDivRate,
-        sellToDivRate: existing.sellToDivRate ?? rec.sellToDivRate,
-      });
-    }
-  }
+  const merged = mergeUpstreamRecords(records);
 
   // Always guarantee Exalted hub exists
   if (!merged.has('exalted')) {
     merged.set('exalted', {
       id: 'exalted',
       name: 'Exalted Orb',
+      poeNinjaId: 'exalted',
+      detailsId: 'exalted-orb',
+      overviewType: 'Currency',
       category: 'currency',
       refPriceEx: 1,
       hourlyVolumeEx: 5000,
@@ -597,60 +1084,180 @@ export function buildLiveGraph(
         rec.refPriceEx
       ),
       refPriceEx: Number(rec.refPriceEx.toFixed(4)),
+      ...(rec.poeNinjaId ? { poeNinjaId: rec.poeNinjaId } : {}),
+      ...(rec.detailsId ? { detailsId: rec.detailsId } : {}),
+      ...(rec.overviewType ? { overviewType: rec.overviewType } : {}),
     });
   }
 
   const edges: MarketEdge[] = [];
+  const coveredEdgeKeys = new Set<string>();
+  let realPairEdges = 0;
   let dualSideEdges = 0;
+  let overviewFallbackEdges = 0;
   const synthesizedEdges = 0;
   let edgeSeq = 1;
 
-  const pushAlvaEdge = (
+  const pushExactRatioEdge = (
     from: string,
     to: string,
-    rate: number,
-    hourlyVolumeEx: number
-  ) => {
-    if (!Number.isFinite(rate) || rate <= 0 || from === to) return;
-    const { give, get } = decimalToRatio(rate, 200);
+    give: number,
+    get: number,
+    hourlyVolumeEx: number,
+    tag: 'pair' | 'live'
+  ): boolean => {
+    if (
+      from === to ||
+      !merged.has(from) ||
+      !merged.has(to) ||
+      !Number.isFinite(give) ||
+      !Number.isFinite(get) ||
+      give <= 0 ||
+      get <= 0
+    ) {
+      return false;
+    }
+    const key = `${from}->${to}`;
+    if (coveredEdgeKeys.has(key)) return false;
+    coveredEdgeKeys.add(key);
+
     edges.push({
-      id: `live_${edgeSeq++}_${from}_${to}_alva`,
+      id: `${tag}_${edgeSeq++}_${from}_${to}_alva`,
       from,
       to,
       market: 'ALVA',
-      instantGive: give,
-      instantGet: get,
+      instantGive: Math.max(1, Math.round(give)),
+      instantGet: Math.max(1, Math.round(get)),
       limitGive: null,
       limitGet: null,
       hourlyVolumeEx: Math.max(1, Math.round(hourlyVolumeEx)),
       updatedAt: fetchedAt,
     });
+    return true;
   };
 
+  const pushAlvaEdge = (
+    from: string,
+    to: string,
+    rate: number,
+    hourlyVolumeEx: number,
+    tag: 'pair' | 'live' = 'live'
+  ): { added: boolean; give: number; get: number } => {
+    if (!Number.isFinite(rate) || rate <= 0 || from === to) {
+      return { added: false, give: 1, get: 1 };
+    }
+    const { give, get } = decimalToRatio(rate, 200);
+    const added = pushExactRatioEdge(from, to, give, get, hourlyVolumeEx, tag);
+    return { added, give, get };
+  };
+
+  // 1. Emit real per-pair edges from `details` first (dual-side pairs first so they win deduplication)
+  const orderedPairs = [...realPairs].sort(
+    (a, b) => Number(b.isDualSide) - Number(a.isDualSide) || b.hourlyVolumeEx - a.hourlyVolumeEx
+  );
+
+  for (const pair of orderedPairs) {
+    if (pair.fromId === pair.toId) continue;
+    if (!merged.has(pair.fromId) || !merged.has(pair.toId)) continue;
+
+    if (pair.isDualSide && pair.reverseRate && pair.reverseRate > 0) {
+      const fwd = pushAlvaEdge(
+        pair.fromId,
+        pair.toId,
+        pair.rate,
+        pair.hourlyVolumeEx,
+        'pair'
+      );
+      const rev = pushAlvaEdge(
+        pair.toId,
+        pair.fromId,
+        pair.reverseRate,
+        pair.hourlyVolumeEx,
+        'pair'
+      );
+      if (fwd.added) {
+        realPairEdges++;
+        dualSideEdges++;
+      }
+      if (rev.added) {
+        realPairEdges++;
+        dualSideEdges++;
+      }
+    } else {
+      const fwd = pushAlvaEdge(
+        pair.fromId,
+        pair.toId,
+        pair.rate,
+        pair.hourlyVolumeEx,
+        'pair'
+      );
+      if (fwd.added) {
+        realPairEdges++;
+        // Emit matching reverse direction using exact swapped ratio if not already covered,
+        // preventing artificial rounding-noise profit on a single-rate 2-step round-trip
+        // while enabling genuine 3-step/4-step cross-pair arbitrage loops.
+        const revAdded = pushExactRatioEdge(
+          pair.toId,
+          pair.fromId,
+          fwd.get,
+          fwd.give,
+          pair.hourlyVolumeEx,
+          'pair'
+        );
+        if (revAdded) {
+          realPairEdges++;
+        }
+      }
+    }
+  }
+
+  // 2. Overview fallback edges ONLY for (from, to) pairs not already covered by real details pairs
   const divineRec = merged.get('divine');
   const DEFAULT_SPREAD = 0.015; // 1.5% taker half-spread when only a single midpoint exists
 
   for (const rec of merged.values()) {
     if (rec.id === 'exalted') continue;
 
-    // 1. Exalted hub edges (from genuinely reported Exalted/primary quotes)
     if (
       rec.buyFromExRate &&
       rec.sellToExRate &&
       rec.buyFromExRate > 0 &&
       rec.sellToExRate > 0
     ) {
-      pushAlvaEdge('exalted', rec.id, rec.buyFromExRate, rec.hourlyVolumeEx);
-      pushAlvaEdge(rec.id, 'exalted', rec.sellToExRate, rec.hourlyVolumeEx);
-      dualSideEdges += 2;
+      const buyRes = pushAlvaEdge(
+        'exalted',
+        rec.id,
+        rec.buyFromExRate,
+        rec.hourlyVolumeEx,
+        'live'
+      );
+      if (buyRes.added) {
+        overviewFallbackEdges++;
+        dualSideEdges++;
+      }
+      const sellRes = pushAlvaEdge(
+        rec.id,
+        'exalted',
+        rec.sellToExRate,
+        rec.hourlyVolumeEx,
+        'live'
+      );
+      if (sellRes.added) {
+        overviewFallbackEdges++;
+        dualSideEdges++;
+      }
     } else {
       const buyRate = (1 / rec.refPriceEx) * (1 - DEFAULT_SPREAD);
       const sellRate = rec.refPriceEx * (1 - DEFAULT_SPREAD);
-      pushAlvaEdge('exalted', rec.id, buyRate, rec.hourlyVolumeEx);
-      pushAlvaEdge(rec.id, 'exalted', sellRate, rec.hourlyVolumeEx);
+      if (pushAlvaEdge('exalted', rec.id, buyRate, rec.hourlyVolumeEx, 'live').added) {
+        overviewFallbackEdges++;
+      }
+      if (pushAlvaEdge(rec.id, 'exalted', sellRate, rec.hourlyVolumeEx, 'live').added) {
+        overviewFallbackEdges++;
+      }
     }
 
-    // 2. Divine hub edges ONLY when independent pair quotes exist (never synthesized)
+    // Divine hub edges ONLY when independent pair quotes exist on the overview record
     if (
       divineRec &&
       rec.id !== 'divine' &&
@@ -660,13 +1267,25 @@ export function buildLiveGraph(
       rec.sellToDivRate > 0
     ) {
       const volDiv = Math.min(rec.hourlyVolumeEx, divineRec.hourlyVolumeEx);
-      pushAlvaEdge('divine', rec.id, rec.buyFromDivRate, volDiv);
-      pushAlvaEdge(rec.id, 'divine', rec.sellToDivRate, volDiv);
-      dualSideEdges += 2;
+      if (pushAlvaEdge('divine', rec.id, rec.buyFromDivRate, volDiv, 'live').added) {
+        overviewFallbackEdges++;
+        dualSideEdges++;
+      }
+      if (pushAlvaEdge(rec.id, 'divine', rec.sellToDivRate, volDiv, 'live').added) {
+        overviewFallbackEdges++;
+        dualSideEdges++;
+      }
     }
   }
 
-  return { items, edges, dualSideEdges, synthesizedEdges };
+  return {
+    items,
+    edges,
+    realPairEdges,
+    dualSideEdges,
+    overviewFallbackEdges,
+    synthesizedEdges,
+  };
 }
 
 function summarizeOverviewPayload(
@@ -752,13 +1371,12 @@ export function capSamplePayloads(
       return payloads;
     }
 
-    // Trim arrays gently first to preserve topKeys and structure under budget
     const trimmed: UpstreamSamplePayloads = {
       ...(payloads.indexStateSample
         ? {
             indexStateSample: {
               ...payloads.indexStateSample,
-              economyLeagues: payloads.indexStateSample.economyLeagues.slice(0, 3),
+              economyLeagues: payloads.indexStateSample.economyLeagues.slice(0, 2),
             },
           }
         : {}),
@@ -771,25 +1389,50 @@ export function capSamplePayloads(
             },
           }
         : {}),
-      ...(payloads.detailsProbe ? { detailsProbe: { ...payloads.detailsProbe } } : {}),
+      ...(payloads.detailsProbe
+        ? { detailsProbe: { ...payloads.detailsProbe } }
+        : {}),
     };
 
     if (JSON.stringify(trimmed).length <= maxBytes) {
       return trimmed;
     }
 
-    // Final safety cap on detailsProbe.sample stringified preview
     if (trimmed.detailsProbe && trimmed.detailsProbe.sample !== undefined) {
       const rawStr = JSON.stringify(trimmed.detailsProbe.sample);
-      if (rawStr.length > 1200) {
+      const budget = Math.max(400, maxBytes - 1100);
+      if (rawStr.length > budget) {
         trimmed.detailsProbe = {
           ...trimmed.detailsProbe,
-          sample: `${rawStr.slice(0, 1200)}…[truncated]`,
+          sample: `${rawStr.slice(0, budget)}…[truncated]`,
         };
       }
     }
 
-    return trimmed;
+    if (JSON.stringify(trimmed).length <= maxBytes) {
+      return trimmed;
+    }
+
+    // Last resort: drop indexStateSample to preserve detailsProbe + overviewSample under cap
+    const minimal: UpstreamSamplePayloads = {
+      ...(trimmed.overviewSample ? { overviewSample: trimmed.overviewSample } : {}),
+      ...(trimmed.detailsProbe ? { detailsProbe: trimmed.detailsProbe } : {}),
+    };
+    if (JSON.stringify(minimal).length <= maxBytes) {
+      return minimal;
+    }
+
+    if (minimal.detailsProbe && minimal.detailsProbe.sample !== undefined) {
+      const rawStr =
+        typeof minimal.detailsProbe.sample === 'string'
+          ? minimal.detailsProbe.sample
+          : JSON.stringify(minimal.detailsProbe.sample);
+      minimal.detailsProbe = {
+        ...minimal.detailsProbe,
+        sample: `${rawStr.slice(0, Math.max(200, maxBytes - 900))}…[truncated]`,
+      };
+    }
+    return minimal;
   } catch {
     return {};
   }
@@ -879,7 +1522,6 @@ async function handleLeaguesAction(res: ApiResponse): Promise<void> {
 
   const errors: string[] = [];
 
-  // 1. Primary: poe.ninja index-state
   const ninjaUrl = 'https://poe.ninja/poe2/api/data/index-state';
   const ninjaRes = await fetchJsonWithTimeout(ninjaUrl, 6000);
   if (ninjaRes.data) {
@@ -898,7 +1540,6 @@ async function handleLeaguesAction(res: ApiResponse): Promise<void> {
     errors.push(`poe.ninja: ${ninjaRes.error ?? String(ninjaRes.status)}`);
   }
 
-  // 2. Secondary: official pathofexile.com trade2 leagues
   const trade2Url = 'https://www.pathofexile.com/api/trade2/data/leagues';
   const trade2Res = await fetchJsonWithTimeout(trade2Url, 6000);
   if (trade2Res.data) {
@@ -919,7 +1560,6 @@ async function handleLeaguesAction(res: ApiResponse): Promise<void> {
     );
   }
 
-  // 3. Updated fallback ONLY if both live sources fail
   res.status(200).json({
     leagues: FALLBACK_LEAGUES,
     defaultLeague: FALLBACK_LEAGUES[0],
@@ -934,10 +1574,10 @@ async function fetchFromPoeNinja(
 ): Promise<{
   records: ParsedUpstreamRecord[];
   overviewSample?: OverviewSample;
-  probeItemId: string;
+  exPerPrimary: number;
 }> {
   let overviewSample: OverviewSample | undefined;
-  let probeItemId = 'divine';
+  let exPerPrimary = 1;
 
   const settled = await Promise.allSettled(
     POENINJA_CATEGORIES.map(async ({ upstream, category }) => {
@@ -958,23 +1598,10 @@ async function fetchFromPoeNinja(
 
       if (upstream === 'Currency') {
         overviewSample = summarizeOverviewPayload('Currency', res.data);
-        const rawLines = Array.isArray((res.data as RawNinjaPayload).lines)
-          ? (res.data as RawNinjaPayload).lines!
-          : [];
-        const hasDivine = rawLines.find(
-          (l) =>
-            l?.id === 'divine' ||
-            l?.detailsId === 'divine-orb' ||
-            l?.currencyTypeName?.toLowerCase() === 'divine orb'
-        );
-        if (hasDivine?.id) {
-          probeItemId = hasDivine.id;
-        } else if (rawLines[0]?.id) {
-          probeItemId = rawLines[0].id;
-        }
+        exPerPrimary = extractExPerPrimary(res.data);
       }
 
-      const records = parsePoeNinjaCategory(res.data, category);
+      const records = parsePoeNinjaCategory(res.data, category, upstream);
       endpointResults.push({
         url,
         category: `poeninja:${upstream}`,
@@ -991,79 +1618,145 @@ async function fetchFromPoeNinja(
       all.push(...item.value);
     }
   }
-  return { records: all, overviewSample, probeItemId };
+  return { records: all, overviewSample, exPerPrimary };
 }
 
-async function runDiagnosticProbes(
+async function fetchDetailsPairsForTopItems(
   league: string,
-  probeItemId: string
+  records: ParsedUpstreamRecord[],
+  exPerPrimary: number
 ): Promise<{
+  realPairs: ParsedRealPair[];
+  detailsFetchedCount: number;
+  detailsSucceededCount: number;
   detailsProbe?: DetailsProbeSample;
-  indexStateSample?: IndexStateSample;
 }> {
-  const detailsUrl = `https://poe.ninja/poe2/api/economy/exchange/current/details?league=${encodeURIComponent(
-    league
-  )}&type=Currency&id=${encodeURIComponent(probeItemId)}`;
-  const indexUrl = 'https://poe.ninja/poe2/api/data/index-state';
+  const merged = mergeUpstreamRecords(records);
+  const targets = selectTopLiquidForDetails(records, DETAILS_TARGET_LIMIT);
 
-  const [detailsSettled, indexSettled] = await Promise.allSettled([
-    fetchJsonWithTimeout(detailsUrl, PROBE_TIMEOUT_MS),
-    fetchJsonWithTimeout(indexUrl, PROBE_TIMEOUT_MS),
-  ]);
-
-  let detailsProbe: DetailsProbeSample | undefined;
-  if (detailsSettled.status === 'fulfilled') {
-    const res = detailsSettled.value;
-    if (res.data) {
-      const { topKeys, sample } = summarizeDetailsPayload(res.data);
-      detailsProbe = {
-        url: detailsUrl,
-        status: res.status,
-        topKeys,
-        sample,
-      };
-    } else {
-      detailsProbe = {
-        url: detailsUrl,
-        status: res.status,
-        topKeys: [],
-        sample: null,
-        error: res.error,
-      };
-    }
-  } else {
-    detailsProbe = {
-      url: detailsUrl,
-      status: 'error',
-      topKeys: [],
-      sample: null,
-      error: 'Details probe failed',
+  if (targets.length === 0) {
+    return {
+      realPairs: [],
+      detailsFetchedCount: 0,
+      detailsSucceededCount: 0,
     };
   }
 
-  let indexStateSample: IndexStateSample | undefined;
-  if (indexSettled.status === 'fulfilled') {
-    const res = indexSettled.value;
+  // Build O(1) lookup from poeNinjaId, detailsId, canonical id, and lowercase name -> canonical id
+  const canonicalIdLookup = new Map<string, string>();
+  for (const rec of merged.values()) {
+    canonicalIdLookup.set(rec.id.toLowerCase(), rec.id);
+    canonicalIdLookup.set(rec.name.toLowerCase(), rec.id);
+    if (rec.poeNinjaId) {
+      canonicalIdLookup.set(rec.poeNinjaId.toLowerCase(), rec.id);
+    }
+    if (rec.detailsId) {
+      canonicalIdLookup.set(rec.detailsId.toLowerCase(), rec.id);
+    }
+  }
+
+  const realPairs: ParsedRealPair[] = [];
+  let detailsFetchedCount = 0;
+  let detailsSucceededCount = 0;
+  let firstSuccessProbe: DetailsProbeSample | undefined;
+  let firstFailureProbe: DetailsProbeSample | undefined;
+
+  for (let i = 0; i < targets.length; i += DETAILS_BATCH_SIZE) {
+    const batch = targets.slice(i, i + DETAILS_BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      batch.map(async (rec) => {
+        const url = `https://poe.ninja/poe2/api/economy/exchange/current/details?league=${encodeURIComponent(
+          league
+        )}&type=${encodeURIComponent(rec.overviewType!)}&id=${encodeURIComponent(
+          rec.detailsId!
+        )}`;
+        const res = await fetchJsonWithTimeout(url, DETAILS_TIMEOUT_MS);
+        return { rec, url, res };
+      })
+    );
+
+    for (const outcome of settled) {
+      detailsFetchedCount++;
+      if (outcome.status !== 'fulfilled') {
+        if (!firstFailureProbe) {
+          firstFailureProbe = {
+            url: 'details',
+            status: 'error',
+            topKeys: [],
+            sample: null,
+            error: 'Details batch request rejected',
+          };
+        }
+        continue;
+      }
+
+      const { rec, url, res } = outcome.value;
+      if (res.data) {
+        detailsSucceededCount++;
+        if (!firstSuccessProbe) {
+          const { topKeys, sample } = summarizeDetailsPayload(res.data);
+          firstSuccessProbe = {
+            url,
+            status: res.status,
+            topKeys,
+            sample,
+          };
+        }
+        try {
+          const parsedPairs = parsePoeNinjaDetailsPairs(
+            res.data,
+            rec,
+            merged,
+            canonicalIdLookup,
+            exPerPrimary
+          );
+          realPairs.push(...parsedPairs);
+        } catch {
+          // Isolate malformed individual details payloads cleanly
+        }
+      } else if (!firstFailureProbe) {
+        firstFailureProbe = {
+          url,
+          status: res.status,
+          topKeys: [],
+          sample: null,
+          error: res.error,
+        };
+      }
+    }
+  }
+
+  return {
+    realPairs,
+    detailsFetchedCount,
+    detailsSucceededCount,
+    detailsProbe: firstSuccessProbe ?? firstFailureProbe,
+  };
+}
+
+async function fetchIndexStateSample(): Promise<IndexStateSample | undefined> {
+  const indexUrl = 'https://poe.ninja/poe2/api/data/index-state';
+  try {
+    const res = await fetchJsonWithTimeout(indexUrl, PROBE_TIMEOUT_MS);
     if (res.data) {
       const parsed = parsePoeNinjaIndexStateLeagues(res.data);
-      indexStateSample = {
+      return {
         url: indexUrl,
         status: res.status,
         topKeys: parsed.rawLeaguesSample.topKeys,
         economyLeagues: parsed.rawLeaguesSample.economyLeagues,
       };
-    } else {
-      indexStateSample = {
-        url: indexUrl,
-        status: res.status,
-        topKeys: [],
-        economyLeagues: [],
-        error: res.error,
-      };
     }
+    return {
+      url: indexUrl,
+      status: res.status,
+      topKeys: [],
+      economyLeagues: [],
+      error: res.error,
+    };
+  } catch {
+    return undefined;
   }
-
-  return { detailsProbe, indexStateSample };
 }
 
 export default async function handler(
@@ -1095,32 +1788,15 @@ export default async function handler(
   const providerTried: string[] = ['poeninja'];
   const endpointResults: EndpointDiagnostic[] = [];
 
-  const { records, overviewSample, probeItemId } = await fetchFromPoeNinja(
+  const { records, overviewSample, exPerPrimary } = await fetchFromPoeNinja(
     league,
     endpointResults
   );
 
-  // Lightweight non-blocking diagnostic probes (capped & wrapped in try/catch)
-  let samplePayloads: UpstreamSamplePayloads | undefined;
-  try {
-    const { detailsProbe, indexStateSample } = await runDiagnosticProbes(
-      league,
-      probeItemId
-    );
-    samplePayloads = capSamplePayloads({
-      indexStateSample,
-      overviewSample,
-      detailsProbe,
-    });
-  } catch {
-    samplePayloads = overviewSample
-      ? capSamplePayloads({ overviewSample })
-      : undefined;
-  }
-
   const fetchedAt = new Date().toISOString();
 
   if (records.length === 0) {
+    const indexStateSample = await fetchIndexStateSample();
     res.status(502).json({
       error: 'poe.ninja returned empty market data for the selected league.',
       league,
@@ -1132,18 +1808,51 @@ export default async function handler(
         mappedItems: 0,
         generatedEdges: 0,
         dualSideEdges: 0,
+        realPairEdges: 0,
+        overviewFallbackEdges: 0,
+        detailsFetchedCount: 0,
+        detailsSucceededCount: 0,
         synthesizedEdges: 0,
         elapsedMs: Date.now() - startedAt,
-        samplePayloads,
+        samplePayloads: capSamplePayloads({ indexStateSample, overviewSample }),
       },
     });
     return;
   }
 
-  const { items, edges, dualSideEdges, synthesizedEdges } = buildLiveGraph(
-    records,
-    fetchedAt
-  );
+  // Fetch real independent ALVA pairs via detailsId for top 30 liquid items
+  let realPairs: ParsedRealPair[] = [];
+  let detailsFetchedCount = 0;
+  let detailsSucceededCount = 0;
+  let detailsProbe: DetailsProbeSample | undefined;
+
+  try {
+    const detailsResult = await fetchDetailsPairsForTopItems(
+      league,
+      records,
+      exPerPrimary
+    );
+    realPairs = detailsResult.realPairs;
+    detailsFetchedCount = detailsResult.detailsFetchedCount;
+    detailsSucceededCount = detailsResult.detailsSucceededCount;
+    detailsProbe = detailsResult.detailsProbe;
+  } catch {
+    // Graceful fallback to overview edges if details batches error unexpectedly
+  }
+
+  const samplePayloads = capSamplePayloads({
+    overviewSample,
+    detailsProbe,
+  });
+
+  const {
+    items,
+    edges,
+    realPairEdges,
+    dualSideEdges,
+    overviewFallbackEdges,
+    synthesizedEdges,
+  } = buildLiveGraph(records, fetchedAt, realPairs);
 
   const responseBody: MarketSnapshotResponse = {
     source: 'live-poeninja',
@@ -1158,6 +1867,10 @@ export default async function handler(
       mappedItems: items.length,
       generatedEdges: edges.length,
       dualSideEdges,
+      realPairEdges,
+      overviewFallbackEdges,
+      detailsFetchedCount,
+      detailsSucceededCount,
       synthesizedEdges,
       elapsedMs: Date.now() - startedAt,
       samplePayloads,

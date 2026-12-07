@@ -62,6 +62,15 @@ function normalizeExternalSnapshotPayload(
           : 40,
       refPriceEx:
         Number.isFinite(refPriceEx) && refPriceEx > 0 ? refPriceEx : 1,
+      ...(typeof rec.poeNinjaId === 'string' && rec.poeNinjaId.length > 0
+        ? { poeNinjaId: rec.poeNinjaId }
+        : {}),
+      ...(typeof rec.detailsId === 'string' && rec.detailsId.length > 0
+        ? { detailsId: rec.detailsId }
+        : {}),
+      ...(typeof rec.overviewType === 'string' && rec.overviewType.length > 0
+        ? { overviewType: rec.overviewType }
+        : {}),
     });
   }
 

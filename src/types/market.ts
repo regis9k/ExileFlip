@@ -45,6 +45,9 @@ export interface Item {
   isBaseCurrency: boolean;
   defaultGoldFeePerUnit: number;
   refPriceEx: number;
+  poeNinjaId?: string;
+  detailsId?: string;
+  overviewType?: string;
 }
 
 export interface MarketEdge {
@@ -110,9 +113,35 @@ export interface MarketDiagnostics {
   mappedItems: number;
   generatedEdges: number;
   dualSideEdges: number;
+  realPairEdges?: number;
+  overviewFallbackEdges?: number;
+  detailsFetchedCount?: number;
+  detailsSucceededCount?: number;
   synthesizedEdges?: number;
   elapsedMs: number;
   samplePayloads?: UpstreamSamplePayloads;
+}
+
+export interface TradeOfferSample {
+  id?: string;
+  priceCurrency?: string;
+  priceAmount?: number;
+  stock?: number;
+  account?: string;
+}
+
+export interface TradeLinkResponse {
+  ok: boolean;
+  url?: string;
+  fallbackUrl?: string;
+  id?: string;
+  total?: number;
+  status?: number | 'timeout' | 'error';
+  blockedByCloudflare?: boolean;
+  error?: string;
+  resolvedWantTag?: string;
+  resolvedHaveTag?: string;
+  topOffersSample?: TradeOfferSample[];
 }
 
 export interface MarketSnapshot {

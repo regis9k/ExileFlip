@@ -6,6 +6,7 @@ import {
   Coins,
   Copy,
   ExternalLink,
+  Loader2,
   Pin,
   RotateCcw,
   X,
@@ -26,9 +27,12 @@ import {
   formatVolumeEx,
 } from '../utils/formatters';
 
+import type { ToastActionLink } from './ToastContainer';
+
 interface ChainCalculatorDrawerProps {
   loop: LoopSimulationResult | null;
   baselineLoop: LoopSimulationResult | null;
+  league: string;
   isPinned: boolean;
   overrides?: LoopOverrides;
   defaultBudgetUnits: number;
@@ -39,12 +43,17 @@ interface ChainCalculatorDrawerProps {
     updater: (prev: LoopOverrides | undefined) => LoopOverrides | undefined
   ) => void;
   onResetOverrides: (loopKey: string) => void;
-  onNotify: (message: string, tone?: 'info' | 'success' | 'warning') => void;
+  onNotify: (
+    message: string,
+    tone?: 'info' | 'success' | 'warning',
+    actionLink?: ToastActionLink
+  ) => void;
 }
 
 export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
   loop,
   baselineLoop,
+  league,
   isPinned,
   overrides,
   defaultBudgetUnits,
@@ -55,6 +64,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
   onNotify,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openingTradeStep, setOpeningTradeStep] = useState<number | null>(null);
 
   useEffect(() => {
     if (!loop) return;
@@ -151,21 +161,43 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
 
   const handleOpenPoETrade = async (step: SimulatedStep) => {
     const neededQty = Math.max(1, step.received);
-    const res = await openTradeSearch({
-      haveItem: step.fromItem,
-      wantItem: step.toItem,
-      spendAmount: step.spent,
-      receiveAmount: step.received,
-      minStock: neededQty,
-      giveRatio: step.effectiveGive,
-      getRatio: step.effectiveGet,
-    });
-    onNotify(
-      res.copiedToClipboard
-        ? `Bulk query copied (min. stack: ${neededQty} ${step.toItem.shortName}) & opened PoE 2 Exchange`
-        : `Opened PoE 2 Exchange (min. stack: ${neededQty} ${step.toItem.shortName})`,
-      'success'
-    );
+    setOpeningTradeStep(step.stepIndex);
+    try {
+      const res = await openTradeSearch({
+        league,
+        haveItem: step.fromItem,
+        wantItem: step.toItem,
+        spendAmount: step.spent,
+        receiveAmount: step.received,
+        minStock: neededQty,
+        giveRatio: step.effectiveGive,
+        getRatio: step.effectiveGet,
+      });
+
+      if (res.ok) {
+        const countNote =
+          typeof res.total === 'number' ? ` (${res.total} listings)` : '';
+        onNotify(
+          `Opened live PoE 2 Bulk Trade for ${neededQty} ${step.toItem.shortName}${countNote}`,
+          'success',
+          { href: res.url, label: 'Open Link' }
+        );
+      } else {
+        const cause = res.blockedByCloudflare
+          ? 'Cloudflare blocked direct query'
+          : res.reason ?? 'Direct query unavailable';
+        const copyNote = res.copiedToClipboard
+          ? 'filter summary copied & opened Exchange'
+          : 'opened Exchange';
+        onNotify(
+          `Plan B (${cause}): ${copyNote} (min. stack: ${neededQty} ${step.toItem.shortName})`,
+          'warning',
+          { href: res.url, label: 'Open Exchange' }
+        );
+      }
+    } finally {
+      setOpeningTradeStep((cur) => (cur === step.stepIndex ? null : cur));
+    }
   };
 
   const routeShortSummary = [
@@ -534,13 +566,26 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenPoETrade(step)}
-                    disabled={!step.executable}
+                    disabled={!step.executable || openingTradeStep === step.stepIndex}
                     className="w-full py-1.5 px-3 rounded border border-[#1d5869] bg-[#0e2229] hover:bg-[#13303a] hover:border-[#2a7990] disabled:opacity-40 text-[#7dd3fc] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    {openingTradeStep === step.stepIndex ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    )}
                     <span>
-                      Open PoE Trade (min. stack:{' '}
-                      <span className="num">{formatInt(Math.max(1, step.received))}</span>)
+                      {openingTradeStep === step.stepIndex
+                        ? 'Building PoE Trade link…'
+                        : 'Open PoE Trade (min. stack: '}
+                      {openingTradeStep !== step.stepIndex && (
+                        <>
+                          <span className="num">
+                            {formatInt(Math.max(1, step.received))}
+                          </span>
+                          )
+                        </>
+                      )}
                     </span>
                   </button>
                 )}

@@ -6,6 +6,8 @@ import {
   Copy,
   Database,
   FileJson,
+  FlaskConical,
+  Loader2,
   RefreshCw,
   Terminal,
   Upload,
@@ -15,8 +17,10 @@ import type {
   DataSourceMode,
   EngineDiagnostics,
   MarketSnapshot,
+  TradeLinkResponse,
 } from '../types/market';
 import { getCacheStatus, type CacheStatus } from '../services/cacheDb';
+import { requestTradeLink } from '../services/tradeLinkService';
 import { formatTimestamp } from '../utils/formatters';
 
 interface DevDiagnosticsPopoverProps {
@@ -43,6 +47,35 @@ function formatAgeMs(ageMs: number | null): string {
   return `${hrs}h ${mins % 60}m ago`;
 }
 
+async function copyTextReliable(text: string): Promise<boolean> {
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch {
+    copied = false;
+  }
+
+  if (!copied && typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch {
+      copied = false;
+    }
+  }
+
+  return copied;
+}
+
 export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
   open,
   snapshot,
@@ -60,6 +93,12 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
   const [showPastePanel, setShowPastePanel] = useState(false);
   const [rawJsonInput, setRawJsonInput] = useState('');
   const [pasteError, setPasteError] = useState<string | null>(null);
+
+  // GGG Trade API Probe state
+  const [testingTradeApi, setTestingTradeApi] = useState(false);
+  const [tradeProbeResult, setTradeProbeResult] =
+    useState<TradeLinkResponse | null>(null);
+  const [copiedTradeProbe, setCopiedTradeProbe] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -80,47 +119,89 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
 
   const apiDiag = snapshot.apiDiagnostics;
   const dualSideEdges = apiDiag?.dualSideEdges ?? 0;
+  const realPairEdges = apiDiag?.realPairEdges ?? 0;
+  const overviewFallbackEdges = apiDiag?.overviewFallbackEdges ?? 0;
+  const detailsFetchedCount = apiDiag?.detailsFetchedCount ?? 0;
+  const detailsSucceededCount = apiDiag?.detailsSucceededCount ?? 0;
   const synthesizedEdges = apiDiag?.synthesizedEdges ?? 0;
 
   const schemaExportPayload = {
     source: snapshot.source,
     league: snapshot.league,
+    counts: apiDiag
+      ? {
+          detailsFetchedCount: apiDiag.detailsFetchedCount ?? 0,
+          detailsSucceededCount: apiDiag.detailsSucceededCount ?? 0,
+          realPairEdges: apiDiag.realPairEdges ?? 0,
+          dualSideEdges: apiDiag.dualSideEdges ?? 0,
+          overviewFallbackEdges: apiDiag.overviewFallbackEdges ?? 0,
+          synthesizedEdges: apiDiag.synthesizedEdges ?? 0,
+        }
+      : null,
     samplePayloads: apiDiag?.samplePayloads ?? null,
     endpointResults: apiDiag?.endpointResults ?? [],
   };
   const schemaJsonString = JSON.stringify(schemaExportPayload, null, 2);
 
+  const tradeProbeJsonString = tradeProbeResult
+    ? JSON.stringify(
+        {
+          ok: tradeProbeResult.ok,
+          status: tradeProbeResult.status,
+          blockedByCloudflare: tradeProbeResult.blockedByCloudflare ?? false,
+          ...(tradeProbeResult.total !== undefined
+            ? { total: tradeProbeResult.total }
+            : {}),
+          ...(tradeProbeResult.url ? { url: tradeProbeResult.url } : {}),
+          ...(tradeProbeResult.resolvedWantTag
+            ? {
+                resolvedWantTag: tradeProbeResult.resolvedWantTag,
+                resolvedHaveTag: tradeProbeResult.resolvedHaveTag,
+              }
+            : {}),
+          ...(tradeProbeResult.topOffersSample
+            ? { topOffersSample: tradeProbeResult.topOffersSample }
+            : {}),
+          ...(tradeProbeResult.error ? { error: tradeProbeResult.error } : {}),
+        },
+        null,
+        2
+      )
+    : '';
+
   const handleCopySchemaJson = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    let copied = false;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(schemaJsonString);
-        copied = true;
-      }
-    } catch {
-      copied = false;
-    }
-
-    if (!copied && typeof document !== 'undefined') {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = schemaJsonString;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-
+    const copied = await copyTextReliable(schemaJsonString);
     if (copied) {
       setCopiedSchema(true);
       setTimeout(() => setCopiedSchema(false), 1500);
+    }
+  };
+
+  const handleTestTradeApi = async () => {
+    setTestingTradeApi(true);
+    try {
+      const res = await requestTradeLink({
+        league: selectedLeague,
+        wantName: 'Exalted Orb',
+        wantId: 'exalted',
+        haveName: 'Divine Orb',
+        haveId: 'divine',
+        minStock: 100,
+      });
+      setTradeProbeResult(res);
+    } finally {
+      setTestingTradeApi(false);
+    }
+  };
+
+  const handleCopyTradeProbe = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!tradeProbeJsonString) return;
+    const copied = await copyTextReliable(tradeProbeJsonString);
+    if (copied) {
+      setCopiedTradeProbe(true);
+      setTimeout(() => setCopiedTradeProbe(false), 1500);
     }
   };
 
@@ -143,7 +224,7 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
     <div
       role="dialog"
       aria-label="Developer Diagnostics"
-      className="fixed bottom-11 right-[331px] z-50 w-[470px] max-w-[92vw] max-h-[82vh] flex flex-col rounded-md border border-[#2a3142] bg-[#12151c] shadow-2xl shadow-black/80 overflow-hidden"
+      className="fixed bottom-11 right-[331px] z-50 w-[480px] max-w-[92vw] max-h-[82vh] flex flex-col rounded-md border border-[#2a3142] bg-[#12151c] shadow-2xl shadow-black/80 overflow-hidden"
     >
       <div className="px-3.5 py-2.5 border-b border-[#232836] bg-[#151923] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
@@ -212,21 +293,28 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
             </div>
           </div>
           <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
+            <div className="text-[#647084]">Real Pairs / Details API</div>
+            <div className="text-[#e5e7eb] font-semibold mt-0.5">
+              <span className="text-[#4ade80]">{realPairEdges} real</span> ·{' '}
+              <span className="text-[#94a3b8]">{overviewFallbackEdges} fb</span> ·{' '}
+              <span className="text-[#e8b04b]">
+                {detailsSucceededCount}/{detailsFetchedCount}
+              </span>
+            </div>
+          </div>
+          <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
             <div className="text-[#647084]">DFS Cycles Inspected</div>
             <div className="text-[#e5e7eb] font-semibold mt-0.5">
               {diagnostics.cyclesInspected} ({diagnostics.calcTimeMs.toFixed(2)} ms)
             </div>
           </div>
           <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
-            <div className="text-[#647084]">Pruned (≤1.00× raw)</div>
+            <div className="text-[#647084]">Pruned / Filtered</div>
             <div className="text-[#e8b04b] font-semibold mt-0.5">
-              {diagnostics.cyclesPrunedByMultiplier} cycles
-            </div>
-          </div>
-          <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
-            <div className="text-[#647084]">Filtered (Liq/Gold/ROI)</div>
-            <div className="text-[#94a3b8] font-semibold mt-0.5">
-              {diagnostics.cyclesFilteredOut} cycles
+              {diagnostics.cyclesPrunedByMultiplier} raw ·{' '}
+              <span className="text-[#94a3b8]">
+                {diagnostics.cyclesFilteredOut} filt
+              </span>
             </div>
           </div>
         </div>
@@ -253,6 +341,78 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
           {snapshot.statusReason && (
             <div className="text-[10px] text-[#fbbf24] pt-0.5">
               {snapshot.statusReason}
+            </div>
+          )}
+        </div>
+
+        {/* GGG Trade API Probe */}
+        <div className="rounded border border-[#1f2430] bg-[#0d1016] overflow-hidden">
+          <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <FlaskConical className="w-3.5 h-3.5 text-[#56c8e0] shrink-0" />
+              <span className="text-[11px] font-medium text-[#cbd5e1] truncate">
+                GGG Trade API Probe
+              </span>
+              {tradeProbeResult && (
+                <span
+                  className={`num text-[10px] font-semibold shrink-0 ${
+                    tradeProbeResult.ok
+                      ? 'text-[#4ade80]'
+                      : tradeProbeResult.blockedByCloudflare
+                        ? 'text-[#f87171]'
+                        : 'text-[#fbbf24]'
+                  }`}
+                >
+                  {tradeProbeResult.ok
+                    ? `ok (${tradeProbeResult.total ?? 0})`
+                    : tradeProbeResult.blockedByCloudflare
+                      ? `CF ${tradeProbeResult.status ?? ''}`
+                      : `err ${tradeProbeResult.status ?? ''}`}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {tradeProbeResult && (
+                <button
+                  type="button"
+                  onClick={handleCopyTradeProbe}
+                  className="px-2 py-0.5 rounded border border-[#2b3142] bg-[#161a23] hover:bg-[#1e2432] text-[10px] font-medium text-[#cbd5e1] flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedTradeProbe ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#4ade80]" />
+                      <span className="text-[#4ade80]">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 text-[#8b95a8]" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleTestTradeApi}
+                disabled={testingTradeApi}
+                className="px-2 py-0.5 rounded border border-[#1d5869] bg-[#0e2229] hover:bg-[#13303a] disabled:opacity-50 text-[10px] font-semibold text-[#7dd3fc] flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+              >
+                {testingTradeApi && <Loader2 className="w-3 h-3 animate-spin" />}
+                <span>Test GGG Trade API</span>
+              </button>
+            </div>
+          </div>
+
+          {tradeProbeResult && (
+            <div className="border-t border-[#1f2430] p-2 bg-[#0a0c10]">
+              <pre
+                data-testid="trade-probe-output"
+                className="max-h-36 overflow-auto text-[10px] num text-[#94a3b8] leading-relaxed whitespace-pre-wrap break-all"
+              >
+                {tradeProbeJsonString}
+              </pre>
             </div>
           )}
         </div>
@@ -332,7 +492,7 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
               <span className="truncate">Upstream Schema Sample</span>
               {apiDiag?.samplePayloads?.detailsProbe && (
                 <span className="num text-[10px] text-[#56c8e0] shrink-0">
-                  (probe {apiDiag.samplePayloads.detailsProbe.status})
+                  (details {apiDiag.samplePayloads.detailsProbe.status})
                 </span>
               )}
             </button>

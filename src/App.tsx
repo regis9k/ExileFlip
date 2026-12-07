@@ -57,7 +57,11 @@ import { OpportunityTable } from './components/OpportunityTable';
 import { PresetModal } from './components/PresetModal';
 import { RightEngineSidebar } from './components/RightEngineSidebar';
 import { ShareModal } from './components/ShareModal';
-import { ToastContainer, type ToastItem } from './components/ToastContainer';
+import {
+  ToastContainer,
+  type ToastActionLink,
+  type ToastItem,
+} from './components/ToastContainer';
 import { WorkspaceControlsBar } from './components/WorkspaceControlsBar';
 
 function reconstructLoopEdges(
@@ -136,12 +140,19 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const notify = useCallback(
-    (message: string, tone: ToastItem['tone'] = 'info') => {
+    (
+      message: string,
+      tone: ToastItem['tone'] = 'info',
+      actionLink?: ToastActionLink
+    ) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone, actionLink }]);
+      setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        },
+        actionLink ? 5500 : 3200
+      );
     },
     []
   );
@@ -878,6 +889,7 @@ export default function App() {
       <ChainCalculatorDrawer
         loop={activeDrawerLoop}
         baselineLoop={activeBaselineLoop}
+        league={selectedLeague}
         isPinned={Boolean(selectedLoopKey && pinnedSet.has(selectedLoopKey))}
         overrides={
           selectedLoopKey ? loopOverridesMap[selectedLoopKey] : undefined
