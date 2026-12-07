@@ -6,9 +6,16 @@ import type {
   SortDirection,
   SortField,
 } from '../types/market';
-import { formatInt } from '../utils/formatters';
+import {
+  formatInt,
+  formatProfitPer1kGold,
+  formatSignedInt,
+} from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
-import { OpportunityRow } from './OpportunityRow';
+import {
+  OpportunityRow,
+  type NormalizedMetricKind,
+} from './OpportunityRow';
 
 interface OpportunityTableProps {
   loops: LoopSimulationResult[];
@@ -42,6 +49,12 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
     rect: DOMRect;
   } | null>(null);
 
+  const [normTip, setNormTip] = useState<{
+    kind: NormalizedMetricKind;
+    loop: LoopSimulationResult;
+    rect: DOMRect;
+  } | null>(null);
+
   const handleShowLiqTip = useCallback(
     (loop: LoopSimulationResult, rect: DOMRect) => {
       setLiqTip({ loop, rect });
@@ -51,6 +64,21 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
 
   const handleHideLiqTip = useCallback(() => {
     setLiqTip(null);
+  }, []);
+
+  const handleShowNormTip = useCallback(
+    (
+      kind: NormalizedMetricKind,
+      loop: LoopSimulationResult,
+      rect: DOMRect
+    ) => {
+      setNormTip({ kind, loop, rect });
+    },
+    []
+  );
+
+  const handleHideNormTip = useCallback(() => {
+    setNormTip(null);
   }, []);
 
   const renderSortIcon = (field: SortField) => {
@@ -197,6 +225,8 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
                     onTogglePin={onTogglePin}
                     onShowLiquidityTip={handleShowLiqTip}
                     onHideLiquidityTip={handleHideLiqTip}
+                    onShowNormTip={handleShowNormTip}
+                    onHideNormTip={handleHideNormTip}
                   />
                 );
               })}
@@ -223,6 +253,37 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
               Budget: {formatInt(liqTip.loop.budgetInEx)} Ex · 20% cap:{' '}
               {formatInt(liqTip.loop.bottleneckVolumeEx * 0.2)} Ex (vol{' '}
               {formatInt(liqTip.loop.bottleneckVolumeEx)} Ex/h)
+            </div>
+          </div>
+        )}
+      </FloatingTooltip>
+
+      {/* Normalized Exalted Equivalent Tooltip for Non-Exalted Metrics */}
+      <FloatingTooltip
+        anchorRect={normTip?.rect ?? null}
+        placement="top"
+        maxWidth={300}
+      >
+        {normTip && (
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-[#e5e7eb] num">
+              Normalized for sorting:{' '}
+              <span className="font-semibold text-[#e8b04b]">
+                {normTip.kind === 'netProfit'
+                  ? `≈ ${formatSignedInt(normTip.loop.netProfitEx)} Ex`
+                  : normTip.loop.totalGold === 0 && normTip.loop.netProfit > 0
+                    ? '0g (∞)'
+                    : `≈ ${formatProfitPer1kGold(
+                        normTip.loop.profitPer1kGoldEx,
+                        normTip.loop.totalGold,
+                        normTip.loop.netProfit,
+                        'Ex'
+                      )}`}
+              </span>
+            </div>
+            <div className="text-[10px] num text-[#94a3b8]">
+              (at 1 {normTip.loop.startItem.shortName} ={' '}
+              {formatInt(normTip.loop.startItem.refPriceEx)} Ex)
             </div>
           </div>
         )}

@@ -61,13 +61,45 @@ export interface MarketEdge {
   updatedAt: string;
 }
 
+export type DataSourceMode = 'LIVE' | 'MOCK';
+
+export type SnapshotSource = 'live-poeninja' | 'live-poe2scout' | 'mock';
+
+export interface EndpointDiagnostic {
+  url: string;
+  category: string;
+  status: number | 'timeout' | 'error';
+  itemCount: number;
+  error?: string;
+}
+
+export interface MarketDiagnostics {
+  providerTried: string[];
+  endpointResults: EndpointDiagnostic[];
+  totalRawItems: number;
+  mappedItems: number;
+  generatedEdges: number;
+  dualSideEdges: number;
+  elapsedMs: number;
+}
+
 export interface MarketSnapshot {
   version: number;
-  source: 'mock' | 'live';
+  source: SnapshotSource;
   league: string;
   updatedAt: string;
+  fetchedAt?: string;
+  isFallback?: boolean;
+  statusReason?: string;
   items: Item[];
   edges: MarketEdge[];
+  apiDiagnostics?: MarketDiagnostics;
+}
+
+export interface LeagueListResponse {
+  leagues: string[];
+  defaultLeague: string;
+  source: string;
 }
 
 export interface StepOverride {

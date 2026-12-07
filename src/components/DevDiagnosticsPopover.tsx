@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Database, RefreshCw, Terminal, X } from 'lucide-react';
-import type { EngineDiagnostics, MarketSnapshot } from '../types/market';
+import {
+  Database,
+  FileJson,
+  RefreshCw,
+  Terminal,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  DataSourceMode,
+  EngineDiagnostics,
+  MarketSnapshot,
+} from '../types/market';
 import { getCacheStatus, type CacheStatus } from '../services/cacheDb';
 import { formatTimestamp } from '../utils/formatters';
 
@@ -8,43 +19,86 @@ interface DevDiagnosticsPopoverProps {
   open: boolean;
   snapshot: MarketSnapshot;
   diagnostics: EngineDiagnostics;
+  dataSourceMode: DataSourceMode;
+  selectedLeague: string;
   onClose: () => void;
-  onResetMockData: () => void;
+  onResetCache: () => void;
+  onImportSnapshotJson: (
+    raw: string
+  ) => { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+}
+
+function formatAgeMs(ageMs: number | null): string {
+  if (ageMs === null || !Number.isFinite(ageMs)) return 'fresh';
+  const secs = Math.max(0, Math.floor(ageMs / 1000));
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  if (mins < 60) return `${mins}m ${rem}s ago`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h ${mins % 60}m ago`;
 }
 
 export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
   open,
   snapshot,
   diagnostics,
+  dataSourceMode,
+  selectedLeague,
   onClose,
-  onResetMockData,
+  onResetCache,
+  onImportSnapshotJson,
 }) => {
   const [cacheStatus, setCacheStatus] = useState<CacheStatus | null>(null);
   const [showRawEdges, setShowRawEdges] = useState(false);
+  const [showPastePanel, setShowPastePanel] = useState(false);
+  const [rawJsonInput, setRawJsonInput] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    getCacheStatus().then(setCacheStatus);
+    const effectiveLeague = snapshot.league || selectedLeague;
+    const effectiveMode: DataSourceMode =
+      snapshot.source === 'mock' && dataSourceMode === 'MOCK' ? 'MOCK' : dataSourceMode;
+    getCacheStatus(effectiveLeague, effectiveMode).then(setCacheStatus);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, snapshot, onClose]);
+  }, [open, snapshot, selectedLeague, dataSourceMode, onClose]);
 
   if (!open) return null;
+
+  const apiDiag = snapshot.apiDiagnostics;
+  const dualSideEdges = apiDiag?.dualSideEdges ?? 0;
+
+  const handleLoadJson = async () => {
+    setPasteError(null);
+    if (!rawJsonInput.trim()) {
+      setPasteError('Paste a captured /api/prices JSON response first.');
+      return;
+    }
+    const res = await onImportSnapshotJson(rawJsonInput);
+    if (!res.ok) {
+      setPasteError(res.error ?? 'Failed to import snapshot JSON.');
+    } else {
+      setRawJsonInput('');
+      setShowPastePanel(false);
+    }
+  };
 
   return (
     <div
       role="dialog"
       aria-label="Developer Diagnostics"
-      className="fixed bottom-11 right-[331px] z-50 w-[420px] max-w-[92vw] rounded-md border border-[#2a3142] bg-[#12151c] shadow-2xl shadow-black/80 overflow-hidden"
+      className="fixed bottom-11 right-[331px] z-50 w-[460px] max-w-[92vw] max-h-[80vh] flex flex-col rounded-md border border-[#2a3142] bg-[#12151c] shadow-2xl shadow-black/80 overflow-hidden"
     >
-      <div className="px-3.5 py-2.5 border-b border-[#232836] bg-[#151923] flex items-center justify-between">
+      <div className="px-3.5 py-2.5 border-b border-[#232836] bg-[#151923] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <Terminal className="w-3.5 h-3.5 text-[#d99a38]" />
           <span className="text-xs font-bold text-[#f3f4f6]">
-            Engine & Cache Diagnostics
+            Engine, API & Cache Diagnostics
           </span>
         </div>
         <button
@@ -57,12 +111,50 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
         </button>
       </div>
 
-      <div className="p-3.5 space-y-3 text-xs">
+      <div className="p-3.5 space-y-2.5 text-xs overflow-y-auto">
+        {/* Provider & League Summary */}
+        <div className="rounded border border-[#1f2430] bg-[#0d1016] px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+          <div className="min-w-0">
+            <div className="text-[#647084] text-[10px]">
+              Active Provider & League
+            </div>
+            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+              <span
+                className={`num font-semibold ${
+                  snapshot.source === 'mock'
+                    ? snapshot.isFallback
+                      ? 'text-[#fbbf24]'
+                      : 'text-[#94a3b8]'
+                    : 'text-[#4ade80]'
+                }`}
+              >
+                {snapshot.source}
+              </span>
+              {snapshot.isFallback && (
+                <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-[#241c0e] border border-[#6e4e1c] text-[#fbbf24]">
+                  FALLBACK
+                </span>
+              )}
+              <span className="text-[#4b5568]">·</span>
+              <span className="text-[#e5e7eb] truncate">{snapshot.league}</span>
+            </div>
+          </div>
+
+          <div className="text-right shrink-0 num">
+            <div className="text-[10px] text-[#647084]">Fetch Time</div>
+            <div className="text-[#cbd5e1] font-semibold">
+              {apiDiag?.elapsedMs !== undefined ? `${apiDiag.elapsedMs} ms` : 'local'}
+            </div>
+          </div>
+        </div>
+
+        {/* Engine & Edge Stats Grid */}
         <div className="grid grid-cols-2 gap-2 num text-[11px]">
           <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
-            <div className="text-[#647084]">Graph Edges</div>
+            <div className="text-[#647084]">Graph Edges (Dual-Side)</div>
             <div className="text-[#e5e7eb] font-semibold mt-0.5">
-              {diagnostics.eligibleEdges} eligible / {diagnostics.totalEdges} total
+              {diagnostics.eligibleEdges}/{diagnostics.totalEdges} e ·{' '}
+              <span className="text-[#56c8e0]">{dualSideEdges} bid/ask</span>
             </div>
           </div>
           <div className="rounded border border-[#1f2430] bg-[#0d1016] p-2">
@@ -90,42 +182,165 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
           <div className="flex items-center justify-between text-[11px]">
             <span className="flex items-center gap-1.5 font-medium text-[#cbd5e1]">
               <Database className="w-3 h-3 text-[#4ade80]" />
-              IndexedDB Snapshot Cache
+              IndexedDB Cache ({dataSourceMode})
             </span>
             <span className="num text-[10px] text-[#4ade80]">
-              {cacheStatus?.hasSnapshot ? `Active (v${cacheStatus.schemaVersion})` : 'Memory Fallback'}
+              {cacheStatus?.hasSnapshot
+                ? `v${cacheStatus.schemaVersion} · ${formatAgeMs(cacheStatus.ageMs)}`
+                : 'Not cached'}
             </span>
           </div>
           <div className="text-[10px] num text-[#647084]">
-            Cached:{' '}
-            {cacheStatus?.cachedAt
-              ? formatTimestamp(cacheStatus.cachedAt)
-              : formatTimestamp(snapshot.updatedAt)}
+            Snapshot:{' '}
+            {formatTimestamp(
+              cacheStatus?.cachedAt ?? snapshot.fetchedAt ?? snapshot.updatedAt
+            )}
           </div>
+          {snapshot.statusReason && (
+            <div className="text-[10px] text-[#fbbf24] pt-0.5">
+              {snapshot.statusReason}
+            </div>
+          )}
         </div>
 
-        {/* Toggle Raw Graph Edges */}
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setShowRawEdges((v) => !v)}
-            className="text-[11px] text-[#7dd3fc] hover:underline cursor-pointer"
-          >
-            {showRawEdges ? 'Hide Raw Edges Sample' : `Inspect Raw Edges (${snapshot.edges.length})`}
-          </button>
+        {/* Per-Endpoint Status Table (from /api/prices) */}
+        {apiDiag && apiDiag.endpointResults.length > 0 && (
+          <div className="rounded border border-[#1f2430] bg-[#0d1016] overflow-hidden">
+            <div className="px-2.5 py-1.5 border-b border-[#1f2430] flex items-center justify-between text-[10px] text-[#8b95a8] font-semibold uppercase tracking-wider">
+              <span>Upstream Endpoints</span>
+              <span className="num text-[#647084]">
+                {apiDiag.endpointResults.length} calls
+              </span>
+            </div>
+            <div className="max-h-32 overflow-y-auto">
+              <table className="w-full text-[10px] num border-collapse">
+                <thead>
+                  <tr className="text-[#647084] border-b border-[#191e29]">
+                    <th className="py-1 px-2 text-left font-medium">Category</th>
+                    <th className="py-1 px-1.5 text-right font-medium">HTTP</th>
+                    <th className="py-1 px-1.5 text-right font-medium">Items</th>
+                    <th className="py-1 px-2 text-left font-medium">Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {apiDiag.endpointResults.map((ep, idx) => {
+                    const isOk =
+                      typeof ep.status === 'number' &&
+                      ep.status >= 200 &&
+                      ep.status < 300;
+                    return (
+                      <tr
+                        key={`${ep.url}-${ep.category}-${idx}`}
+                        className="border-b border-[#141822] last:border-b-0"
+                      >
+                        <td
+                          title={ep.url}
+                          className="py-1 px-2 text-[#cbd5e1] truncate max-w-[140px]"
+                        >
+                          {ep.category}
+                        </td>
+                        <td
+                          className={`py-1 px-1.5 text-right font-semibold ${
+                            isOk ? 'text-[#4ade80]' : 'text-[#f87171]'
+                          }`}
+                        >
+                          {ep.status}
+                        </td>
+                        <td className="py-1 px-1.5 text-right text-[#e5e7eb]">
+                          {ep.itemCount}
+                        </td>
+                        <td className="py-1 px-2 text-[#94a3b8] truncate max-w-[130px]">
+                          {ep.error ?? 'ok'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Action Links Row */}
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowRawEdges((v) => !v)}
+              className="text-[11px] text-[#7dd3fc] hover:underline cursor-pointer"
+            >
+              {showRawEdges
+                ? 'Hide Raw Edges'
+                : `Raw Edges (${snapshot.edges.length})`}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowPastePanel((v) => !v);
+                setPasteError(null);
+              }}
+              className="text-[11px] text-[#e8b04b] hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <FileJson className="w-3 h-3" />
+              <span>Paste Snapshot JSON</span>
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={onResetMockData}
-            className="px-2.5 py-1 rounded border border-[#6b2131] bg-[#271116] hover:bg-[#36171e] text-[#fca5a5] text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+            onClick={onResetCache}
+            className="px-2.5 py-1 rounded border border-[#6b2131] bg-[#271116] hover:bg-[#36171e] text-[#fca5a5] text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0"
           >
             <RefreshCw className="w-3 h-3" />
-            <span>Reset Mock Cache</span>
+            <span>Reset Cache</span>
           </button>
         </div>
 
+        {/* Paste Snapshot JSON Panel */}
+        {showPastePanel && (
+          <div className="rounded border border-[#2a3142] bg-[#0b0d11] p-2.5 space-y-2">
+            <div className="text-[10px] text-[#94a3b8]">
+              Paste a captured <code className="text-[#e8b04b]">/api/prices</code>{' '}
+              JSON payload to test live snapshots in preview:
+            </div>
+            <textarea
+              aria-label="Paste snapshot JSON"
+              rows={4}
+              value={rawJsonInput}
+              onChange={(e) => setRawJsonInput(e.target.value)}
+              placeholder='{"source":"live-poeninja","league":"Rise of the Abyssal","items":[...],"edges":[...]}'
+              className="w-full rounded border border-[#232836] bg-[#12151c] p-2 text-[10px] num text-[#e5e7eb] placeholder:text-[#4b5568] focus:border-[#d99a38] focus:outline-none resize-y"
+            />
+            {pasteError && (
+              <div className="text-[10px] text-[#f87171]">{pasteError}</div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPastePanel(false);
+                  setPasteError(null);
+                }}
+                className="px-2 py-1 rounded border border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] text-[11px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadJson}
+                className="px-2.5 py-1 rounded bg-[#d99a38] hover:bg-[#e5a846] text-[#0b0d11] text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                <span>Load Snapshot</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Raw Edges Preview */}
         {showRawEdges && (
-          <div className="max-h-44 overflow-auto rounded border border-[#232836] bg-[#0b0d11] p-2 num text-[10px] text-[#94a3b8] space-y-1">
+          <div className="max-h-40 overflow-auto rounded border border-[#232836] bg-[#0b0d11] p-2 num text-[10px] text-[#94a3b8] space-y-1">
             {snapshot.edges.slice(0, 40).map((e) => (
               <div key={e.id} className="flex items-center justify-between gap-2">
                 <span className="truncate">

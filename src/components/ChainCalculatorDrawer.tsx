@@ -190,60 +190,63 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
         className="fixed top-0 right-0 h-screen w-[440px] max-w-[95vw] z-40 bg-[#0f1219] border-l border-[#2a3142] shadow-2xl shadow-black/80 flex flex-col"
       >
         {/* Header */}
-        <div className="px-4 py-3 border-b border-[#232836] bg-[#131720] flex items-start justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
+        <div className="px-4 py-3 border-b border-[#232836] bg-[#131720] shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase whitespace-nowrap">
                 CHAIN CALCULATOR
               </span>
-              <span className="num text-[11px] text-[#8b95a8]">
-                {loop.stepCount}-step
-              </span>
               {hasOverrides && (
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-[#0e2229] border border-[#1d5869] text-[#56c8e0]">
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-[#0e2229] border border-[#1d5869] text-[#56c8e0] whitespace-nowrap shrink-0">
                   MODIFIED
                 </span>
               )}
             </div>
-            <h2 className="mt-1 text-sm font-semibold text-[#f3f4f6] truncate">
-              {routeShortSummary}
-            </h2>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onTogglePin(loop.loopKey)}
+                aria-pressed={isPinned}
+                className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+                  isPinned
+                    ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
+                    : 'border-[#232836] bg-[#161a23] text-[#cbd5e1] hover:border-[#374156]'
+                }`}
+              >
+                <Pin className="w-3 h-3 shrink-0" />
+                <span>{isPinned ? 'Pinned' : 'Pin Loop'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onResetOverrides(loop.loopKey)}
+                disabled={!hasOverrides}
+                title="Reset all manual overrides"
+                className="px-2 py-1 rounded border border-[#232836] bg-[#161a23] hover:bg-[#1e2431] disabled:opacity-40 text-[11px] text-[#cbd5e1] flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span>Reset</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Chain Calculator"
+                className="p-1 rounded border border-[#232836] bg-[#161a23] hover:bg-[#1e2431] text-[#8b95a8] hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => onTogglePin(loop.loopKey)}
-              aria-pressed={isPinned}
-              className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
-                isPinned
-                  ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
-                  : 'border-[#232836] bg-[#161a23] text-[#cbd5e1] hover:border-[#374156]'
-              }`}
-            >
-              <Pin className="w-3 h-3" />
-              <span>{isPinned ? 'Pinned' : 'Pin Loop'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onResetOverrides(loop.loopKey)}
-              disabled={!hasOverrides}
-              title="Reset all manual overrides"
-              className="px-2 py-1 rounded border border-[#232836] bg-[#161a23] hover:bg-[#1e2431] disabled:opacity-40 text-[11px] text-[#cbd5e1] flex items-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Chain Calculator"
-              className="p-1 rounded border border-[#232836] bg-[#161a23] hover:bg-[#1e2431] text-[#8b95a8] hover:text-white transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div className="mt-1.5 flex items-center gap-2 min-w-0">
+            <span className="px-1.5 py-0.5 rounded border border-[#232836] bg-[#161a23] num text-[10px] font-semibold text-[#94a3b8] whitespace-nowrap shrink-0">
+              {loop.stepCount}-step
+            </span>
+            <h2 className="text-sm font-semibold text-[#f3f4f6] truncate">
+              {routeShortSummary}
+            </h2>
           </div>
         </div>
 

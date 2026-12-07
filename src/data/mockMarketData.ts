@@ -492,7 +492,11 @@ const RAW_EDGES: RawEdge[] = [
   { from: 'cat_flesh', to: 'vaal', market: 'ALVA', give: 3, get: 4, vol: 850 },
 ];
 
-export function createMockSnapshot(updatedAt = '2026-12-07T19:20:00.000Z'): MarketSnapshot {
+export function createMockSnapshot(
+  updatedAt = '2026-12-07T19:20:00.000Z',
+  league = 'Dawn of the Hunt',
+  options?: { isFallback?: boolean; statusReason?: string }
+): MarketSnapshot {
   const edges: MarketEdge[] = RAW_EDGES.map((raw, idx) => ({
     id: `e_${idx + 1}_${raw.from}_${raw.to}_${raw.market.toLowerCase()}`,
     from: raw.from,
@@ -510,8 +514,11 @@ export function createMockSnapshot(updatedAt = '2026-12-07T19:20:00.000Z'): Mark
   return {
     version: SCHEMA_VERSION,
     source: 'mock',
-    league: 'Dawn of the Hunt (Mock)',
+    league,
     updatedAt,
+    fetchedAt: updatedAt,
+    isFallback: options?.isFallback ?? false,
+    statusReason: options?.statusReason,
     items: MOCK_ITEMS,
     edges,
   };

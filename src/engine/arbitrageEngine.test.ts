@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMockSnapshot } from '../data/mockMarketData';
 import {
   buildGraphIndex,
+  pruneMatchingOverrides,
   scanArbitrageLoops,
   simulateLoop,
 } from './arbitrageEngine';
@@ -171,3 +172,68 @@ test('zero, negative, and NaN manual overrides never produce NaN or crash', () =
   assert.equal(zeroBudgetSim.netProfit, 0);
   assert.equal(zeroBudgetSim.realRoiPct, 0);
 });
+
+test('pruneMatchingOverrides removes overrides matching original snapshot/defaults and returns undefined when clean', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  const e1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
+  )!;
+  const e2 = snapshot.edges.find(
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+  )!;
+
+  // All matching values -> returns undefined
+  const allMatching = pruneMatchingOverrides(
+    {
+      customBudgetUnits: 300,
+      steps: {
+        0: { give: e1.instantGive, get: e1.instantGet },
+        1: {
+          give: e2.instantGive,
+          get: e2.instantGet,
+          goldFeePerUnit: graph.itemMap.get(e2.to)!.defaultGoldFeePerUnit,
+        },
+      },
+    },
+    [e1, e2],
+    graph.itemMap,
+    300
+  );
+  assert.equal(allMatching, undefined);
+
+  // One differing field stays while matching fields are stripped
+  const partial = pruneMatchingOverrides(
+    {
+      customBudgetUnits: 300,
+      steps: {
+        0: { give: e1.instantGive + 1, get: e1.instantGet },
+        1: { give: e2.instantGive, get: e2.instantGet },
+      },
+    },
+    [e1, e2],
+    graph.itemMap,
+    300
+  );
+  assert.deepEqual(partial, {
+    steps: {
+      0: { give: e1.instantGive + 1 },
+    },
+  });
+
+  // Custom global gold fee override acts as baseline for goldFeePerUnit
+  const withCustomGold = pruneMatchingOverrides(
+    {
+      steps: {
+        1: { goldFeePerUnit: 60 },
+      },
+    },
+    [e1, e2],
+    graph.itemMap,
+    300,
+    { [e2.to]: 60 }
+  );
+  assert.equal(withCustomGold, undefined);
+});
+

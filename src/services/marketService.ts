@@ -1,42 +1,295 @@
 import { createMockSnapshot } from '../data/mockMarketData';
-import type { MarketSnapshot } from '../types/market';
 import {
-  clearCachedSnapshot,
+  ALL_CATEGORIES,
+  type DataSourceMode,
+  type Item,
+  type ItemCategory,
+  type LeagueListResponse,
+  type MarketDiagnostics,
+  type MarketEdge,
+  type MarketSnapshot,
+  type SnapshotSource,
+} from '../types/market';
+import { SCHEMA_VERSION } from '../version';
+import {
+  clearCachedSnapshots,
   getCachedSnapshot,
   saveCachedSnapshot,
 } from './cacheDb';
+import { DEFAULT_LEAGUES } from './storageService';
+
+const LIVE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 export interface FetchSnapshotOptions {
+  mode: DataSourceMode;
+  league: string;
   forceRefresh?: boolean;
 }
 
+const VALID_CATEGORIES = new Set<string>(ALL_CATEGORIES);
+
+function normalizeExternalSnapshotPayload(
+  raw: unknown,
+  fallbackLeague: string
+): MarketSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.items) || !Array.isArray(obj.edges)) return null;
+
+  const items: Item[] = [];
+  for (const it of obj.items) {
+    if (!it || typeof it !== 'object') continue;
+    const rec = it as Record<string, unknown>;
+    if (typeof rec.id !== 'string' || typeof rec.name !== 'string') continue;
+    const category: ItemCategory =
+      typeof rec.category === 'string' && VALID_CATEGORIES.has(rec.category)
+        ? (rec.category as ItemCategory)
+        : 'currency';
+    const refPriceEx = Number(rec.refPriceEx);
+    const defaultGoldFeePerUnit = Number(rec.defaultGoldFeePerUnit ?? 40);
+    items.push({
+      id: rec.id,
+      name: rec.name,
+      shortName:
+        typeof rec.shortName === 'string' && rec.shortName.length > 0
+          ? rec.shortName
+          : rec.name.slice(0, 10),
+      category,
+      isBaseCurrency: Boolean(rec.isBaseCurrency),
+      defaultGoldFeePerUnit:
+        Number.isFinite(defaultGoldFeePerUnit) && defaultGoldFeePerUnit >= 0
+          ? Math.round(defaultGoldFeePerUnit)
+          : 40,
+      refPriceEx:
+        Number.isFinite(refPriceEx) && refPriceEx > 0 ? refPriceEx : 1,
+    });
+  }
+
+  const edges: MarketEdge[] = [];
+  const fetchedAt =
+    typeof obj.fetchedAt === 'string'
+      ? obj.fetchedAt
+      : typeof obj.updatedAt === 'string'
+        ? obj.updatedAt
+        : new Date().toISOString();
+
+  for (let i = 0; i < obj.edges.length; i++) {
+    const e = obj.edges[i];
+    if (!e || typeof e !== 'object') continue;
+    const rec = e as Record<string, unknown>;
+    if (typeof rec.from !== 'string' || typeof rec.to !== 'string') continue;
+    const instantGive = Number(rec.instantGive);
+    const instantGet = Number(rec.instantGet);
+    if (
+      !Number.isFinite(instantGive) ||
+      !Number.isFinite(instantGet) ||
+      instantGive <= 0 ||
+      instantGet <= 0
+    ) {
+      continue;
+    }
+    const hourlyVolumeEx = Number(rec.hourlyVolumeEx ?? 100);
+    edges.push({
+      id:
+        typeof rec.id === 'string' && rec.id.length > 0
+          ? rec.id
+          : `imp_${i}_${rec.from}_${rec.to}`,
+      from: rec.from,
+      to: rec.to,
+      market: rec.market === 'TRADE' ? 'TRADE' : 'ALVA',
+      instantGive,
+      instantGet,
+      limitGive: typeof rec.limitGive === 'number' ? rec.limitGive : null,
+      limitGet: typeof rec.limitGet === 'number' ? rec.limitGet : null,
+      hourlyVolumeEx:
+        Number.isFinite(hourlyVolumeEx) && hourlyVolumeEx >= 0
+          ? Math.round(hourlyVolumeEx)
+          : 100,
+      minBulkStock:
+        typeof rec.minBulkStock === 'number' ? rec.minBulkStock : undefined,
+      updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : fetchedAt,
+    });
+  }
+
+  if (items.length === 0 || edges.length === 0) return null;
+
+  const rawSource = obj.source;
+  const source: SnapshotSource =
+    rawSource === 'live-poeninja' ||
+    rawSource === 'live-poe2scout' ||
+    rawSource === 'mock'
+      ? rawSource
+      : 'live-poeninja';
+
+  const apiDiagnostics =
+    obj.diagnostics && typeof obj.diagnostics === 'object'
+      ? (obj.diagnostics as MarketDiagnostics)
+      : obj.apiDiagnostics && typeof obj.apiDiagnostics === 'object'
+        ? (obj.apiDiagnostics as MarketDiagnostics)
+        : undefined;
+
+  return {
+    version: SCHEMA_VERSION,
+    source,
+    league:
+      typeof obj.league === 'string' && obj.league.trim().length > 0
+        ? obj.league.trim()
+        : fallbackLeague,
+    updatedAt: fetchedAt,
+    fetchedAt,
+    isFallback: false,
+    items,
+    edges,
+    apiDiagnostics,
+  };
+}
+
 /**
- * Stage 1 adapter loading mock PoE 2 snapshot through IndexedDB cache.
- * In Stage 2, swap the fallback branch to `fetch('/api/prices')`.
+ * Fetches live PoE 2 market data via `/api/prices` with 5-minute per-league IndexedDB cache
+ * and automatic silent fallback to mock data when running outside Vercel (e.g. AI Studio preview).
  */
 export async function fetchMarketSnapshot(
-  options: FetchSnapshotOptions = {}
+  options: FetchSnapshotOptions
 ): Promise<MarketSnapshot> {
-  if (!options.forceRefresh) {
-    const cached = await getCachedSnapshot();
-    if (cached) {
-      return cached;
+  const { mode, league, forceRefresh = false } = options;
+
+  if (mode === 'MOCK') {
+    if (!forceRefresh) {
+      const cachedMock = await getCachedSnapshot(league, 'MOCK');
+      if (cachedMock && !cachedMock.isFallback) {
+        return cachedMock;
+      }
+    } else {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const freshMock = createMockSnapshot(new Date().toISOString(), league, {
+      isFallback: false,
+    });
+    await saveCachedSnapshot(freshMock, 'MOCK');
+    return freshMock;
+  }
+
+  // LIVE mode
+  if (!forceRefresh) {
+    const cachedLive = await getCachedSnapshot(league, 'LIVE', LIVE_CACHE_TTL_MS);
+    if (cachedLive && cachedLive.source !== 'mock') {
+      return cachedLive;
     }
   }
 
-  // Slight realistic delay only on explicit manual refresh for responsive feedback
-  if (options.forceRefresh) {
-    await new Promise((r) => setTimeout(r, 180));
-  }
+  try {
+    const url = `/api/prices?league=${encodeURIComponent(league)}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
 
-  const fresh = createMockSnapshot(new Date().toISOString());
-  await saveCachedSnapshot(fresh);
-  return fresh;
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!response.ok || !contentType.includes('application/json')) {
+      return createMockSnapshot(new Date().toISOString(), league, {
+        isFallback: true,
+        statusReason:
+          'API unavailable (AI Studio / local preview — using Mock fallback)',
+      });
+    }
+
+    const json = await response.json();
+    const normalized = normalizeExternalSnapshotPayload(json, league);
+    if (!normalized) {
+      const fallbackDiag =
+        json && typeof json === 'object' && 'diagnostics' in json
+          ? ((json as { diagnostics?: MarketDiagnostics }).diagnostics ?? undefined)
+          : undefined;
+      const fallback = createMockSnapshot(new Date().toISOString(), league, {
+        isFallback: true,
+        statusReason: 'Live API returned empty market data — using Mock fallback',
+      });
+      if (fallbackDiag) fallback.apiDiagnostics = fallbackDiag;
+      return fallback;
+    }
+
+    await saveCachedSnapshot(normalized, 'LIVE');
+    return normalized;
+  } catch {
+    return createMockSnapshot(new Date().toISOString(), league, {
+      isFallback: true,
+      statusReason:
+        'API unavailable (AI Studio / local preview — using Mock fallback)',
+    });
+  }
 }
 
-export async function resetMockSnapshotCache(): Promise<MarketSnapshot> {
-  await clearCachedSnapshot();
-  const fresh = createMockSnapshot(new Date().toISOString());
-  await saveCachedSnapshot(fresh);
-  return fresh;
+export async function fetchLeagues(): Promise<LeagueListResponse> {
+  try {
+    const res = await fetch('/api/prices?action=leagues', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return {
+        leagues: DEFAULT_LEAGUES,
+        defaultLeague: DEFAULT_LEAGUES[0],
+        source: 'fallback',
+      };
+    }
+    const json = (await res.json()) as Partial<LeagueListResponse>;
+    if (Array.isArray(json.leagues) && json.leagues.length > 0) {
+      const clean = json.leagues.filter(
+        (l): l is string => typeof l === 'string' && l.trim().length > 0
+      );
+      if (clean.length > 0) {
+        return {
+          leagues: clean,
+          defaultLeague:
+            typeof json.defaultLeague === 'string' && clean.includes(json.defaultLeague)
+              ? json.defaultLeague
+              : clean[0],
+          source: typeof json.source === 'string' ? json.source : 'live',
+        };
+      }
+    }
+  } catch {
+    // Silent fallback outside Vercel
+  }
+
+  return {
+    leagues: DEFAULT_LEAGUES,
+    defaultLeague: DEFAULT_LEAGUES[0],
+    source: 'fallback',
+  };
+}
+
+/**
+ * Dev helper allowing users to paste a captured `/api/prices` JSON response
+ * directly inside AI Studio preview to verify live-formatted payloads.
+ */
+export function importRawSnapshotJson(
+  jsonText: string,
+  fallbackLeague: string
+): { snapshot: MarketSnapshot | null; error?: string } {
+  try {
+    const parsed = JSON.parse(jsonText);
+    const snapshot = normalizeExternalSnapshotPayload(parsed, fallbackLeague);
+    if (!snapshot) {
+      return {
+        snapshot: null,
+        error: 'Payload must contain valid non-empty `items` and `edges` arrays.',
+      };
+    }
+    return { snapshot };
+  } catch {
+    return {
+      snapshot: null,
+      error: 'Invalid JSON syntax.',
+    };
+  }
+}
+
+export async function resetSnapshotCache(
+  mode: DataSourceMode,
+  league: string
+): Promise<MarketSnapshot> {
+  await clearCachedSnapshots();
+  return fetchMarketSnapshot({ mode, league, forceRefresh: true });
 }

@@ -222,6 +222,68 @@ export function simulateLoop({
   };
 }
 
+/**
+ * Removes any step or budget overrides that match original snapshot / default values.
+ * Returns `undefined` when no effective overrides remain so MODIFIED/EDITED badges clear cleanly.
+ */
+export function pruneMatchingOverrides(
+  overrides: LoopOverrides | undefined,
+  edges: MarketEdge[],
+  itemMap: Map<string, Item>,
+  defaultBudgetUnits: number,
+  customGoldFees?: Record<string, number>
+): LoopOverrides | undefined {
+  if (!overrides) return undefined;
+
+  const cleanedBudget =
+    overrides.customBudgetUnits !== undefined &&
+    overrides.customBudgetUnits !== defaultBudgetUnits
+      ? overrides.customBudgetUnits
+      : undefined;
+
+  const cleanedSteps: LoopOverrides['steps'] = {};
+  for (const [idxStr, stepOv] of Object.entries(overrides.steps ?? {})) {
+    const idx = Number(idxStr);
+    const edge = edges[idx];
+    if (!edge || !stepOv) continue;
+
+    const toItem = itemMap.get(edge.to);
+    const baseGoldFee = toItem
+      ? customGoldFees?.[toItem.id] !== undefined
+        ? customGoldFees[toItem.id]
+        : toItem.defaultGoldFeePerUnit
+      : 0;
+
+    const nextStepOv: { give?: number; get?: number; goldFeePerUnit?: number } = {};
+    if (stepOv.give !== undefined && stepOv.give !== edge.instantGive) {
+      nextStepOv.give = stepOv.give;
+    }
+    if (stepOv.get !== undefined && stepOv.get !== edge.instantGet) {
+      nextStepOv.get = stepOv.get;
+    }
+    if (
+      edge.market === 'ALVA' &&
+      stepOv.goldFeePerUnit !== undefined &&
+      stepOv.goldFeePerUnit !== baseGoldFee
+    ) {
+      nextStepOv.goldFeePerUnit = stepOv.goldFeePerUnit;
+    }
+
+    if (Object.keys(nextStepOv).length > 0) {
+      cleanedSteps[idx] = nextStepOv;
+    }
+  }
+
+  if (cleanedBudget === undefined && Object.keys(cleanedSteps).length === 0) {
+    return undefined;
+  }
+
+  return {
+    ...(cleanedBudget !== undefined ? { customBudgetUnits: cleanedBudget } : {}),
+    steps: cleanedSteps,
+  };
+}
+
 function getSortableProfitPer1kGold(loop: LoopSimulationResult): number {
   if (loop.totalGold === 0) {
     if (loop.netProfit > 0) return Number.POSITIVE_INFINITY;

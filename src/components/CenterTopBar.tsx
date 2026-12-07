@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Share2,
 } from 'lucide-react';
-import type { MarketSnapshot } from '../types/market';
+import type { DataSourceMode, MarketSnapshot } from '../types/market';
 import { formatTimestamp } from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
 
@@ -17,6 +17,8 @@ interface CenterTopBarProps {
   leftSidebarCollapsed: boolean;
   onExpandLeftSidebar: () => void;
   snapshot: MarketSnapshot;
+  dataSourceMode: DataSourceMode;
+  onChangeDataSourceMode: (mode: DataSourceMode) => void;
   isRefreshing: boolean;
   hasBestLoop: boolean;
   onInspectBestLoop: () => void;
@@ -32,6 +34,8 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
   leftSidebarCollapsed,
   onExpandLeftSidebar,
   snapshot,
+  dataSourceMode,
+  onChangeDataSourceMode,
   isRefreshing,
   hasBestLoop,
   onInspectBestLoop,
@@ -44,10 +48,41 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
 }) => {
   const [statusRect, setStatusRect] = useState<DOMRect | null>(null);
 
+  const isLiveSuccess = snapshot.source !== 'mock';
+  const isMockFallback =
+    !isLiveSuccess && dataSourceMode === 'LIVE' && Boolean(snapshot.isFallback);
+
+  const statusLabel = isLiveSuccess
+    ? 'Live · Alva'
+    : isMockFallback
+      ? 'Mock Fallback'
+      : 'Mock Data';
+
+  const statusPillStyle = isLiveSuccess
+    ? 'border-[#1a543a] bg-[#0c1d15] text-[#4ade80]'
+    : isMockFallback
+      ? 'border-[#6e4e1c] bg-[#21190d] text-[#fbbf24]'
+      : 'border-[#262c3b] bg-[#12151c] text-[#94a3b8]';
+
+  const statusDotColor = isLiveSuccess
+    ? 'bg-[#4ade80]'
+    : isMockFallback
+      ? 'bg-[#fbbf24]'
+      : 'bg-[#647084]';
+
+  const providerLabel =
+    snapshot.source === 'live-poeninja'
+      ? 'poe.ninja (Live Alva Exchange)'
+      : snapshot.source === 'live-poe2scout'
+        ? 'poe2scout (Live Alva Exchange)'
+        : isMockFallback
+          ? 'Deterministic Mock Snapshot (Fallback)'
+          : 'Deterministic Mock Snapshot';
+
   return (
-    <header className="sticky top-0 z-20 h-[46px] bg-[#0e1117]/95 backdrop-blur-sm border-b border-[#1f2430] px-3 2xl:px-4 flex items-center justify-between gap-2 overflow-hidden">
-      {/* Left: Sidebar restore (if collapsed) + Compact Status Badge */}
-      <div className="flex items-center gap-2 min-w-0 shrink">
+    <header className="sticky top-0 z-20 h-[46px] bg-[#0e1117]/95 backdrop-blur-sm border-b border-[#1f2430] px-2.5 2xl:px-4 flex items-center justify-between gap-2 overflow-hidden">
+      {/* Left: Sidebar restore (if collapsed) + Fixed-Width Source Status Badge + Live/Mock Toggle */}
+      <div className="flex items-center gap-1.5 2xl:gap-2 min-w-0 shrink">
         {leftSidebarCollapsed && (
           <button
             type="button"
@@ -61,16 +96,17 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
         )}
 
         <div
+          data-testid="source-status-pill"
           onMouseEnter={(e) => setStatusRect(e.currentTarget.getBoundingClientRect())}
           onMouseLeave={() => setStatusRect(null)}
-          className="flex items-center gap-1.5 2xl:gap-2 rounded border border-[#1f2430] bg-[#12151c] px-2 2xl:px-2.5 py-1 text-[11px] 2xl:text-xs cursor-default min-w-0"
+          className={`flex items-center gap-1.5 2xl:gap-2 rounded border px-2 2xl:px-2.5 py-1 text-[11px] 2xl:text-xs cursor-default shrink-0 ${statusPillStyle}`}
         >
-          <span className="inline-flex items-center gap-1.5 font-medium text-[#4ade80] whitespace-nowrap shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80]" />
-            {snapshot.source === 'mock' ? 'Mock Data' : 'Live Data'}
+          <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap w-[96px] 2xl:w-[104px] shrink-0">
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDotColor}`} />
+            <span className="truncate">{statusLabel}</span>
           </span>
-          <span className="text-[#343c52] shrink-0">|</span>
-          <span className="num text-[#94a3b8] whitespace-nowrap truncate">
+          <span className="text-[#343c52] hidden min-[1560px]:inline shrink-0">|</span>
+          <span className="num text-[#94a3b8] whitespace-nowrap hidden min-[1560px]:inline">
             <span className="hidden 2xl:inline">
               {snapshot.items.length} items · {snapshot.edges.length} edges
             </span>
@@ -78,6 +114,38 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
               {snapshot.items.length}i · {snapshot.edges.length}e
             </span>
           </span>
+        </div>
+
+        {/* Compact Fixed-Width Live / Mock Segmented Toggle */}
+        <div
+          role="group"
+          aria-label="Data source mode"
+          className="inline-flex items-center rounded border border-[#232836] bg-[#0b0d11] p-0.5 shrink-0"
+        >
+          <button
+            type="button"
+            aria-pressed={dataSourceMode === 'LIVE'}
+            onClick={() => onChangeDataSourceMode('LIVE')}
+            className={`w-[36px] 2xl:w-[40px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
+              dataSourceMode === 'LIVE'
+                ? 'bg-[#241c0e] text-[#f3d18d] border border-[#6e4e1c]'
+                : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
+            }`}
+          >
+            Live
+          </button>
+          <button
+            type="button"
+            aria-pressed={dataSourceMode === 'MOCK'}
+            onClick={() => onChangeDataSourceMode('MOCK')}
+            className={`w-[38px] 2xl:w-[42px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
+              dataSourceMode === 'MOCK'
+                ? 'bg-[#1c2230] text-[#e5e7eb] border border-[#374156]'
+                : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
+            }`}
+          >
+            Mock
+          </button>
         </div>
       </div>
 
@@ -87,7 +155,7 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
           type="button"
           onClick={onInspectBestLoop}
           disabled={!hasBestLoop}
-          className="px-2.5 2xl:px-3 py-1.5 rounded bg-[#d99a38] hover:bg-[#e5a846] disabled:bg-[#2a2417] disabled:text-[#6b5d3f] text-[#0b0d11] text-[11px] 2xl:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
+          className="px-2 2xl:px-3 py-1.5 rounded bg-[#d99a38] hover:bg-[#e5a846] disabled:bg-[#2a2417] disabled:text-[#6b5d3f] text-[#0b0d11] text-[11px] 2xl:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           <Radar className="w-3.5 h-3.5 shrink-0" />
           <span>Inspect Best Loop</span>
@@ -145,25 +213,37 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
           disabled={isRefreshing}
           className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
         >
-          <RefreshCw className={`w-3.5 h-3.5 text-[#d99a38] shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw
+            className={`w-3.5 h-3.5 text-[#d99a38] shrink-0 ${
+              isRefreshing ? 'animate-spin' : ''
+            }`}
+          />
           <span>Update Data</span>
         </button>
       </div>
 
-      <FloatingTooltip anchorRect={statusRect} placement="bottom" maxWidth={290}>
+      <FloatingTooltip anchorRect={statusRect} placement="bottom" maxWidth={310}>
         <div className="space-y-1">
-          <div className="text-[11px] font-semibold text-[#e5e7eb]">
-            {snapshot.league}
-          </div>
-          <div className="text-[11px] text-[#94a3b8]">
-            Snapshot Timestamp:{' '}
-            <span className="num text-[#cbd5e1]">
-              {formatTimestamp(snapshot.updatedAt)}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-[#e5e7eb]">
+              {snapshot.league}
+            </span>
+            <span className="num text-[10px] text-[#94a3b8]">
+              {snapshot.items.length} items · {snapshot.edges.length} edges
             </span>
           </div>
-          <div className="text-[10px] text-[#647084]">
-            Stage 1 deterministic PoE 2 snapshot cached in IndexedDB.
+          <div className="text-[11px] text-[#cbd5e1]">{providerLabel}</div>
+          <div className="text-[11px] text-[#94a3b8]">
+            Updated:{' '}
+            <span className="num text-[#cbd5e1]">
+              {formatTimestamp(snapshot.fetchedAt ?? snapshot.updatedAt)}
+            </span>
           </div>
+          {snapshot.statusReason && (
+            <div className="pt-1 border-t border-[#232836] text-[10px] text-[#fbbf24] leading-relaxed">
+              {snapshot.statusReason}
+            </div>
+          )}
         </div>
       </FloatingTooltip>
     </header>

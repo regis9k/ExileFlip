@@ -10,6 +10,8 @@ import {
   formatVolumeEx,
 } from '../utils/formatters';
 
+export type NormalizedMetricKind = 'netProfit' | 'profitPer1kGold';
+
 interface OpportunityRowProps {
   loop: LoopSimulationResult;
   isSelected: boolean;
@@ -19,6 +21,12 @@ interface OpportunityRowProps {
   onTogglePin: (loopKey: string) => void;
   onShowLiquidityTip: (loop: LoopSimulationResult, rect: DOMRect) => void;
   onHideLiquidityTip: () => void;
+  onShowNormTip: (
+    kind: NormalizedMetricKind,
+    loop: LoopSimulationResult,
+    rect: DOMRect
+  ) => void;
+  onHideNormTip: () => void;
 }
 
 export const OpportunityRow = React.memo<OpportunityRowProps>(
@@ -31,6 +39,8 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
     onTogglePin,
     onShowLiquidityTip,
     onHideLiquidityTip,
+    onShowNormTip,
+    onHideNormTip,
   }) => {
     const handleRowClick = () => {
       const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
@@ -39,6 +49,7 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
     };
 
     const unit = loop.startItem.shortName;
+    const isNonExalted = loop.startItem.id !== 'exalted';
     const isProfitable = loop.executable && loop.netProfit > 0;
     const isZeroGoldProfit = loop.totalGold === 0 && loop.netProfit > 0;
 
@@ -111,13 +122,29 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
             <span className="text-[#f87171]">0 {unit} (Blocked)</span>
           ) : (
             <span
-              className={
+              data-testid={isNonExalted ? 'non-ex-net-profit' : undefined}
+              onMouseEnter={
+                isNonExalted
+                  ? (e) =>
+                      onShowNormTip(
+                        'netProfit',
+                        loop,
+                        e.currentTarget.getBoundingClientRect()
+                      )
+                  : undefined
+              }
+              onMouseLeave={isNonExalted ? onHideNormTip : undefined}
+              className={`${
                 isProfitable
                   ? 'text-[#4ade80]'
                   : loop.netProfit < 0
                     ? 'text-[#f87171]'
                     : 'text-[#8b95a8]'
-              }
+              } ${
+                isNonExalted
+                  ? 'cursor-help underline decoration-dotted decoration-[#4b5568] underline-offset-2'
+                  : ''
+              }`}
             >
               {formatSignedInt(loop.netProfit)} {unit}
             </span>
@@ -153,13 +180,29 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
         {/* Profit / 1k Gold */}
         <td className="py-2.5 px-2.5 text-right num text-xs font-medium whitespace-nowrap">
           <span
-            className={
+            data-testid={isNonExalted ? 'non-ex-profit-per-1k' : undefined}
+            onMouseEnter={
+              isNonExalted
+                ? (e) =>
+                    onShowNormTip(
+                      'profitPer1kGold',
+                      loop,
+                      e.currentTarget.getBoundingClientRect()
+                    )
+                : undefined
+            }
+            onMouseLeave={isNonExalted ? onHideNormTip : undefined}
+            className={`${
               isZeroGoldProfit
                 ? 'text-[#56c8e0] font-semibold'
                 : isProfitable
                   ? 'text-[#e5e7eb]'
                   : 'text-[#8b95a8]'
-            }
+            } ${
+              isNonExalted
+                ? 'cursor-help underline decoration-dotted decoration-[#4b5568] underline-offset-2'
+                : ''
+            }`}
           >
             {formatProfitPer1kGold(
               loop.profitPer1kGold,

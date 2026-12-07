@@ -3,30 +3,40 @@ import { ChevronUp, Terminal } from 'lucide-react';
 import { createMockSnapshot } from './data/mockMarketData';
 import {
   buildGraphIndex,
+  pruneMatchingOverrides,
   scanArbitrageLoops,
   simulateLoop,
 } from './engine/arbitrageEngine';
+import { saveCachedSnapshot } from './services/cacheDb';
 import {
+  fetchLeagues,
   fetchMarketSnapshot,
-  resetMockSnapshotCache,
+  importRawSnapshotJson,
+  resetSnapshotCache,
 } from './services/marketService';
 import {
+  DEFAULT_LEAGUES,
   createDefaultFilters,
   decodeFiltersFromHash,
   encodeFiltersToHash,
   loadCustomGoldFees,
+  loadDataSourceMode,
   loadLoopOverrides,
   loadPinnedLoops,
   loadPresetStore,
+  loadSelectedLeague,
   loadUiPrefs,
   saveCustomGoldFees,
+  saveDataSourceMode,
   saveLoopOverrides,
   savePinnedLoops,
   savePresetStore,
+  saveSelectedLeague,
   saveUiPrefs,
   validateImportedPresetStore,
 } from './services/storageService';
 import type {
+  DataSourceMode,
   LoopOverrides,
   LoopSimulationResult,
   MarketEdge,
@@ -66,9 +76,25 @@ function reconstructLoopEdges(
 }
 
 export default function App() {
-  // Initial snapshot synchronous fallback so first paint is instant; hydrates from IndexedDB right after
+  // Data source mode & League persisted in localStorage
+  const [dataSourceMode, setDataSourceMode] = useState<DataSourceMode>(() =>
+    loadDataSourceMode()
+  );
+  const [selectedLeague, setSelectedLeague] = useState<string>(() =>
+    loadSelectedLeague()
+  );
+  const [leagues, setLeagues] = useState<string[]>(DEFAULT_LEAGUES);
+  const [isRefreshingLeagues, setIsRefreshingLeagues] = useState(false);
+
+  // Initial snapshot synchronous fallback so first paint is instant; hydrates from IndexedDB / /api/prices right after
   const [snapshot, setSnapshot] = useState<MarketSnapshot>(() =>
-    createMockSnapshot()
+    createMockSnapshot(undefined, loadSelectedLeague(), {
+      isFallback: loadDataSourceMode() === 'LIVE',
+      statusReason:
+        loadDataSourceMode() === 'LIVE'
+          ? 'Checking live /api/prices snapshot…'
+          : undefined,
+    })
   );
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -120,12 +146,12 @@ export default function App() {
     []
   );
 
-  // Hydrate snapshot from IndexedDB on mount
+  // Populate active PoE 2 leagues on mount
   useEffect(() => {
     let cancelled = false;
-    fetchMarketSnapshot().then((loaded) => {
-      if (!cancelled) {
-        setSnapshot(loaded);
+    fetchLeagues().then((res) => {
+      if (!cancelled && res.leagues.length > 0) {
+        setLeagues(res.leagues);
       }
     });
     return () => {
@@ -133,7 +159,35 @@ export default function App() {
     };
   }, []);
 
+  // Hydrate snapshot from IndexedDB / live API whenever mode or league changes
+  useEffect(() => {
+    let cancelled = false;
+    setIsRefreshing(true);
+    fetchMarketSnapshot({ mode: dataSourceMode, league: selectedLeague })
+      .then((loaded) => {
+        if (!cancelled) {
+          setSnapshot(loaded);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRefreshing(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataSourceMode, selectedLeague]);
+
   // Persist localStorage slices
+  useEffect(() => {
+    saveDataSourceMode(dataSourceMode);
+  }, [dataSourceMode]);
+
+  useEffect(() => {
+    saveSelectedLeague(selectedLeague);
+  }, [selectedLeague]);
+
   useEffect(() => {
     savePresetStore(presetStore);
   }, [presetStore]);
@@ -156,6 +210,13 @@ export default function App() {
 
   // Phase 0: O(1) Map-indexed graph built ONCE per snapshot
   const graphIndex = useMemo(() => buildGraphIndex(snapshot), [snapshot]);
+
+  const isLiveAlvaOnlySnapshot = useMemo(
+    () =>
+      snapshot.source !== 'mock' &&
+      !snapshot.edges.some((e) => e.market === 'TRADE'),
+    [snapshot]
+  );
 
   const baseCurrencies = useMemo(
     () => snapshot.items.filter((i) => i.isBaseCurrency),
@@ -360,7 +421,27 @@ export default function App() {
       updater: (prev: LoopOverrides | undefined) => LoopOverrides | undefined
     ) => {
       setLoopOverridesMap((prev) => {
-        const nextVal = updater(prev[loopKey]);
+        const rawNext = updater(prev[loopKey]);
+        let nextVal = rawNext;
+
+        if (rawNext) {
+          const edges = reconstructLoopEdges(loopKey, graphIndex.edgeMap);
+          if (edges) {
+            const startItem = graphIndex.itemMap.get(edges[0].from);
+            const defaultBudgetUnits =
+              startItem && startItem.refPriceEx > 0
+                ? Math.max(1, Math.floor(filters.budgetEx / startItem.refPriceEx))
+                : 1;
+            nextVal = pruneMatchingOverrides(
+              rawNext,
+              edges,
+              graphIndex.itemMap,
+              defaultBudgetUnits,
+              customGoldFees
+            );
+          }
+        }
+
         const copy = { ...prev };
         if (!nextVal) {
           delete copy[loopKey];
@@ -370,7 +451,7 @@ export default function App() {
         return copy;
       });
     },
-    []
+    [graphIndex, filters.budgetEx, customGoldFees]
   );
 
   const handleResetLoopOverrides = useCallback((loopKey: string) => {
@@ -388,31 +469,108 @@ export default function App() {
     notify('Cleared all pinned and manually edited loops', 'info');
   }, [notify]);
 
-  const handleUpdateData = useCallback(async () => {
-    setIsRefreshing(true);
-    try {
-      const fresh = await fetchMarketSnapshot({ forceRefresh: true });
-      setSnapshot(fresh);
+  const handleChangeDataSourceMode = useCallback(
+    (mode: DataSourceMode) => {
+      if (mode === dataSourceMode) return;
+      setDataSourceMode(mode);
       notify(
-        `Refreshed snapshot (${fresh.items.length} items · ${fresh.edges.length} edges)`,
-        'success'
+        mode === 'LIVE'
+          ? `Switched to Live mode (${selectedLeague})`
+          : `Switched to Mock Data mode (${selectedLeague})`,
+        'info'
+      );
+    },
+    [dataSourceMode, selectedLeague, notify]
+  );
+
+  const handleSelectLeague = useCallback(
+    (league: string) => {
+      if (league === selectedLeague) return;
+      setSelectedLeague(league);
+      notify(`Switched league to ${league}`, 'info');
+    },
+    [selectedLeague, notify]
+  );
+
+  const handleRefreshLeagues = useCallback(async () => {
+    setIsRefreshingLeagues(true);
+    try {
+      const res = await fetchLeagues();
+      setLeagues(res.leagues);
+      notify(
+        res.source === 'fallback'
+          ? 'Using default PoE 2 league list (preview fallback)'
+          : `Refreshed ${res.leagues.length} active PoE 2 leagues`,
+        'info'
       );
     } finally {
-      setIsRefreshing(false);
+      setIsRefreshingLeagues(false);
     }
   }, [notify]);
 
-  const handleResetMockCache = useCallback(async () => {
+  const handleUpdateData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const fresh = await resetMockSnapshotCache();
+      const fresh = await fetchMarketSnapshot({
+        mode: dataSourceMode,
+        league: selectedLeague,
+        forceRefresh: true,
+      });
       setSnapshot(fresh);
-      setDevPopoverOpen(false);
-      notify('IndexedDB cache cleared and mock snapshot reloaded', 'success');
+      if (fresh.isFallback) {
+        notify(
+          `Live API unreachable in preview — refreshed Mock fallback (${fresh.items.length} items · ${fresh.edges.length} edges)`,
+          'warning'
+        );
+      } else {
+        notify(
+          `Refreshed ${fresh.source} snapshot (${fresh.items.length} items · ${fresh.edges.length} edges)`,
+          'success'
+        );
+      }
     } finally {
       setIsRefreshing(false);
     }
-  }, [notify]);
+  }, [dataSourceMode, selectedLeague, notify]);
+
+  const handleResetCache = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      const fresh = await resetSnapshotCache(dataSourceMode, selectedLeague);
+      setSnapshot(fresh);
+      setDevPopoverOpen(false);
+      notify('IndexedDB cache cleared and snapshot reloaded', 'success');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [dataSourceMode, selectedLeague, notify]);
+
+  const handleImportSnapshotJson = useCallback(
+    async (rawText: string): Promise<{ ok: boolean; error?: string }> => {
+      const { snapshot: imported, error } = importRawSnapshotJson(
+        rawText,
+        selectedLeague
+      );
+      if (!imported) {
+        return { ok: false, error: error ?? 'Invalid snapshot payload.' };
+      }
+      const targetMode: DataSourceMode =
+        imported.source === 'mock' ? 'MOCK' : 'LIVE';
+      await saveCachedSnapshot(imported, targetMode);
+      setSnapshot(imported);
+      if (imported.league && imported.league !== selectedLeague) {
+        setLeagues((prev) =>
+          prev.includes(imported.league) ? prev : [imported.league, ...prev]
+        );
+      }
+      notify(
+        `Loaded ${imported.source} snapshot (${imported.items.length} items · ${imported.edges.length} edges)`,
+        'success'
+      );
+      return { ok: true };
+    },
+    [selectedLeague, notify]
+  );
 
   const handleCopyLink = useCallback(async () => {
     const hash = encodeFiltersToHash(filters);
@@ -609,6 +767,8 @@ export default function App() {
             setUiPrefs((prev) => ({ ...prev, leftSidebarCollapsed: false }))
           }
           snapshot={snapshot}
+          dataSourceMode={dataSourceMode}
+          onChangeDataSourceMode={handleChangeDataSourceMode}
           isRefreshing={isRefreshing}
           hasBestLoop={Boolean(topLoop)}
           onInspectBestLoop={() => {
@@ -658,8 +818,14 @@ export default function App() {
         {/* Subtle Center Footer matching ExileWeight */}
         <footer className="mt-auto border-t border-[#1f2430] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#647084]">
           <span>
-            Mock Market Snapshot · PoE 2 Arbitrage Radar · Not affiliated with
-            Grinding Gear Games
+            {snapshot.source === 'live-poeninja'
+              ? 'Live Alva Snapshot (poe.ninja)'
+              : snapshot.source === 'live-poe2scout'
+                ? 'Live Alva Snapshot (poe2scout)'
+                : snapshot.isFallback
+                  ? 'Mock Fallback Snapshot'
+                  : 'Mock Market Snapshot'}{' '}
+            · PoE 2 Arbitrage Radar · Not affiliated with Grinding Gear Games
           </span>
 
           <div className="flex items-center gap-2.5">
@@ -694,6 +860,12 @@ export default function App() {
         onResetFilters={handleResetFilters}
         topLoop={topLoop}
         diagnostics={scanResult.diagnostics}
+        leagues={leagues}
+        selectedLeague={selectedLeague}
+        isRefreshingLeagues={isRefreshingLeagues}
+        onSelectLeague={handleSelectLeague}
+        onRefreshLeagues={handleRefreshLeagues}
+        isLiveAlvaOnlySnapshot={isLiveAlvaOnlySnapshot}
       />
 
       {/* Slide-Over Chain Calculator Drawer */}
@@ -743,8 +915,11 @@ export default function App() {
         open={devPopoverOpen}
         snapshot={snapshot}
         diagnostics={scanResult.diagnostics}
+        dataSourceMode={dataSourceMode}
+        selectedLeague={selectedLeague}
         onClose={() => setDevPopoverOpen(false)}
-        onResetMockData={handleResetMockCache}
+        onResetCache={handleResetCache}
+        onImportSnapshotJson={handleImportSnapshotJson}
       />
 
       <ToastContainer

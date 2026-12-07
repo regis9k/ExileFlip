@@ -1,5 +1,6 @@
 import {
   ALL_CATEGORIES,
+  type DataSourceMode,
   type ItemCategory,
   type LoopOverrides,
   type PresetStore,
@@ -12,7 +13,15 @@ const STORAGE_KEYS = {
   PREFS: 'exileflip_ui_prefs_v1',
   PINNED_LOOPS: 'exileflip_pinned_loops_v1',
   LOOP_OVERRIDES: 'exileflip_loop_overrides_v1',
+  DATA_SOURCE_MODE: 'exileflip_data_source_mode_v1',
+  SELECTED_LEAGUE: 'exileflip_selected_league_v1',
 } as const;
+
+export const DEFAULT_LEAGUES = [
+  'Rise of the Abyssal',
+  'Dawn of the Hunt',
+  'Standard',
+];
 
 export interface UiPreferences {
   leftSidebarCollapsed: boolean;
@@ -303,6 +312,29 @@ export function loadLoopOverrides(): Record<string, LoopOverrides> {
 
 export function saveLoopOverrides(overrides: Record<string, LoopOverrides>): void {
   safeLocalStorageSet(STORAGE_KEYS.LOOP_OVERRIDES, JSON.stringify(overrides));
+}
+
+export function loadDataSourceMode(): DataSourceMode {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.DATA_SOURCE_MODE);
+  return raw === 'MOCK' ? 'MOCK' : 'LIVE';
+}
+
+export function saveDataSourceMode(mode: DataSourceMode): void {
+  safeLocalStorageSet(STORAGE_KEYS.DATA_SOURCE_MODE, mode);
+}
+
+export function loadSelectedLeague(): string {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.SELECTED_LEAGUE);
+  if (raw && raw.trim().length > 0 && raw.length <= 64) {
+    return raw.trim();
+  }
+  return DEFAULT_LEAGUES[0];
+}
+
+export function saveSelectedLeague(league: string): void {
+  if (league && league.trim().length > 0) {
+    safeLocalStorageSet(STORAGE_KEYS.SELECTED_LEAGUE, league.trim().slice(0, 64));
+  }
 }
 
 // =========================================================================

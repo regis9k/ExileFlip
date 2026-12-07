@@ -7,6 +7,7 @@ import {
   sanitizeFilters,
   validateImportedPresetStore,
 } from './storageService';
+import { importRawSnapshotJson } from './marketService';
 
 test('URL hash encodes and decodes RadarFilters accurately', () => {
   const filters = {
@@ -49,3 +50,76 @@ test('corrupted hash payloads and invalid JSON imports fail safely without throw
   assert.equal(sanitized.maxSteps, 3);
   assert.equal(sanitized.minHourlyVolumeEx, 100);
 });
+
+test('importRawSnapshotJson normalizes valid /api/prices payloads and rejects invalid JSON', () => {
+  const validPayload = JSON.stringify({
+    source: 'live-poeninja',
+    league: 'Rise of the Abyssal',
+    fetchedAt: '2026-12-07T12:00:00.000Z',
+    items: [
+      {
+        id: 'exalted',
+        name: 'Exalted Orb',
+        shortName: 'Ex',
+        category: 'currency',
+        isBaseCurrency: true,
+        defaultGoldFeePerUnit: 25,
+        refPriceEx: 1,
+      },
+      {
+        id: 'divine',
+        name: 'Divine Orb',
+        shortName: 'Div',
+        category: 'currency',
+        isBaseCurrency: true,
+        defaultGoldFeePerUnit: 120,
+        refPriceEx: 145,
+      },
+    ],
+    edges: [
+      {
+        id: 'e1',
+        from: 'exalted',
+        to: 'divine',
+        market: 'ALVA',
+        instantGive: 145,
+        instantGet: 1,
+        hourlyVolumeEx: 5000,
+      },
+      {
+        id: 'e2',
+        from: 'divine',
+        to: 'exalted',
+        market: 'ALVA',
+        instantGive: 1,
+        instantGet: 152,
+        hourlyVolumeEx: 5000,
+      },
+    ],
+    diagnostics: {
+      provider: 'poeninja',
+      elapsedMs: 184,
+      totalItems: 2,
+      totalEdges: 2,
+      dualSideEdges: 2,
+      endpointResults: [],
+    },
+  });
+
+  const ok = importRawSnapshotJson(validPayload, 'Standard');
+  assert.ok(ok.snapshot);
+  assert.equal(ok.snapshot.source, 'live-poeninja');
+  assert.equal(ok.snapshot.isFallback, false);
+  assert.equal(ok.snapshot.items.length, 2);
+  assert.equal(ok.snapshot.edges.length, 2);
+  assert.equal(ok.snapshot.apiDiagnostics?.dualSideEdges, 2);
+
+  const badJson = importRawSnapshotJson('{invalid', 'Standard');
+  assert.equal(badJson.snapshot, null);
+  assert.ok(badJson.error);
+
+  const emptyEdges = importRawSnapshotJson('{"items":[],"edges":[]}', 'Standard');
+  assert.equal(emptyEdges.snapshot, null);
+  assert.ok(emptyEdges.error);
+});
+

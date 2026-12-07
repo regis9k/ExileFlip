@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Code2, RotateCcw } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Info,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
 import {
   ALL_CATEGORIES,
   CATEGORY_LABELS,
@@ -18,6 +26,12 @@ interface RightEngineSidebarProps {
   onResetFilters: () => void;
   topLoop: LoopSimulationResult | null;
   diagnostics: EngineDiagnostics;
+  leagues: string[];
+  selectedLeague: string;
+  isRefreshingLeagues: boolean;
+  onSelectLeague: (league: string) => void;
+  onRefreshLeagues: () => void;
+  isLiveAlvaOnlySnapshot: boolean;
 }
 
 const BUDGET_PRESETS = [
@@ -33,7 +47,10 @@ const STRATEGY_OPTIONS: Array<{ id: MarketStrategy; label: string }> = [
   { id: 'ANY', label: 'Any' },
 ];
 
-const SORT_OPTIONS: Array<{ id: 'profitPer1kGold' | 'netProfit' | 'realRoiPct'; label: string }> = [
+const SORT_OPTIONS: Array<{
+  id: 'profitPer1kGold' | 'netProfit' | 'realRoiPct';
+  label: string;
+}> = [
   { id: 'profitPer1kGold', label: 'Profit/1k g' },
   { id: 'netProfit', label: 'Net Profit' },
   { id: 'realRoiPct', label: 'ROI %' },
@@ -45,9 +62,39 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   onResetFilters,
   topLoop,
   diagnostics,
+  leagues,
+  selectedLeague,
+  isRefreshingLeagues,
+  onSelectLeague,
+  onRefreshLeagues,
+  isLiveAlvaOnlySnapshot,
 }) => {
   const [payloadExpanded, setPayloadExpanded] = useState(false);
   const [limitTipRect, setLimitTipRect] = useState<DOMRect | null>(null);
+  const [strategyTipRect, setStrategyTipRect] = useState<DOMRect | null>(null);
+  const [leagueMenuOpen, setLeagueMenuOpen] = useState(false);
+  const leagueDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!leagueMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        leagueDropdownRef.current &&
+        !leagueDropdownRef.current.contains(e.target as Node)
+      ) {
+        setLeagueMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLeagueMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [leagueMenuOpen]);
 
   const handleBudgetInput = (raw: string) => {
     if (raw === '') {
@@ -114,6 +161,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
 
   const payloadPreviewJson = JSON.stringify(
     {
+      league: selectedLeague,
       mode: filters.executionMode,
       maxSteps: filters.maxSteps,
       budgetEx: filters.budgetEx,
@@ -131,13 +179,17 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
     2
   );
 
+  const uniqueLeagues = leagues.includes(selectedLeague)
+    ? leagues
+    : [selectedLeague, ...leagues];
+
   return (
     <aside
       aria-label="Arbitrage Engine and Quick Filters"
-      className="w-[315px] shrink-0 sticky top-0 h-screen bg-[#0d1015] border-l border-[#1f2430] p-2.5 flex flex-col gap-2.5 overflow-y-auto"
+      className="w-[315px] shrink-0 sticky top-0 h-screen bg-[#0d1015] border-l border-[#1f2430] p-2.5 flex flex-col gap-2 overflow-y-auto"
     >
       {/* TOP CARD: ARBITRAGE ENGINE */}
-      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 space-y-2.5 shrink-0">
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 space-y-2 shrink-0">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             ARBITRAGE ENGINE
@@ -194,7 +246,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                   onClick={() =>
                     onChangeFilters((prev) => ({ ...prev, maxSteps: steps }))
                   }
-                  className={`py-1 rounded border text-xs num font-semibold transition-colors cursor-pointer ${
+                  className={`py-0.5 rounded border text-xs num font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#d99a38] border-[#e8b04b] text-[#0b0d11]'
                       : 'bg-[#161a23] border-[#232836] text-[#cbd5e1] hover:border-[#374156]'
@@ -225,7 +277,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 value={filters.budgetEx === 0 ? '' : filters.budgetEx}
                 onChange={(e) => handleBudgetInput(e.target.value)}
                 placeholder="300"
-                className="w-[92px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 pr-7 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+                className="w-[92px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 pr-7 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
               />
               <span className="pointer-events-none absolute right-2 text-[10px] num text-[#647084]">
                 Ex
@@ -242,7 +294,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                   onClick={() =>
                     onChangeFilters((prev) => ({ ...prev, budgetEx: preset.value }))
                   }
-                  className={`py-1 rounded border text-[11px] num font-medium transition-colors cursor-pointer ${
+                  className={`py-0.5 rounded border text-[11px] num font-medium transition-colors cursor-pointer ${
                     active
                       ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
                       : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
@@ -256,8 +308,8 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
 
         {/* Compact Live KPI Strip */}
-        <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-[#1f2430]">
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+        <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-[#1f2430]">
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
             <div className="text-[10px] text-[#647084] truncate">Matching</div>
             <div
               data-testid="kpi-matching-loops"
@@ -266,7 +318,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               {diagnostics.matchingLoops} loops
             </div>
           </div>
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
             <div className="text-[10px] text-[#647084] truncate">Top Net/ROI</div>
             <div className="num text-xs font-semibold text-[#4ade80] mt-0.5 truncate">
               {topLoop
@@ -279,7 +331,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               </div>
             )}
           </div>
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1.5">
+          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
             <div className="text-[10px] text-[#647084] truncate">Calc Time</div>
             <div className="num text-xs font-semibold text-[#94a3b8] mt-0.5">
               {diagnostics.calcTimeMs.toFixed(1)} ms
@@ -289,7 +341,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
       </section>
 
       {/* BOTTOM CARD: QUICK RADAR FILTERS */}
-      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 flex flex-col gap-2.5 flex-1 min-h-0">
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 flex flex-col gap-2 flex-1 min-h-0">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             QUICK RADAR FILTERS
@@ -304,9 +356,92 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
           </button>
         </div>
 
+        {/* Compact 1-Row League Picker (Custom Dark Dropdown matching ExileWeight) */}
+        <div className="space-y-1" ref={leagueDropdownRef}>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#8b95a8]">League</span>
+            <button
+              type="button"
+              onClick={onRefreshLeagues}
+              disabled={isRefreshingLeagues}
+              className="text-[10px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-2.5 h-2.5 ${isRefreshingLeagues ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={leagueMenuOpen}
+              aria-label="Select PoE 2 League"
+              onClick={() => setLeagueMenuOpen((v) => !v)}
+              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] hover:border-[#3c455c] px-2.5 py-1 text-xs text-[#e5e7eb] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+            >
+              <span className="truncate font-medium">{selectedLeague}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#8b95a8] shrink-0 transition-transform ${
+                  leagueMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {leagueMenuOpen && (
+              <ul
+                role="listbox"
+                aria-label="Available PoE 2 Leagues"
+                className="absolute left-0 right-0 mt-1 z-30 rounded border border-[#2a3142] bg-[#141822] shadow-xl shadow-black/80 py-1 max-h-48 overflow-y-auto"
+              >
+                {uniqueLeagues.map((league) => {
+                  const active = league === selectedLeague;
+                  return (
+                    <li key={league} role="option" aria-selected={active}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectLeague(league);
+                          setLeagueMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#241c0e] text-[#f3d18d] font-semibold'
+                            : 'text-[#cbd5e1] hover:bg-[#1b202d]'
+                        }`}
+                      >
+                        <span className="truncate">{league}</span>
+                        {active && (
+                          <Check className="w-3 h-3 text-[#d99a38] shrink-0" />
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+
         {/* Market Strategy */}
         <div className="space-y-1">
-          <div className="text-[11px] text-[#8b95a8]">Market Strategy</div>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-[#8b95a8]">Market Strategy</span>
+            {isLiveAlvaOnlySnapshot && (
+              <span
+                onMouseEnter={(e) =>
+                  setStrategyTipRect(e.currentTarget.getBoundingClientRect())
+                }
+                onMouseLeave={() => setStrategyTipRect(null)}
+                className="inline-flex items-center gap-1 text-[10px] text-[#7dd3fc] cursor-help"
+              >
+                <Info className="w-3 h-3" />
+                <span>ALVA live</span>
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-3 gap-1">
             {STRATEGY_OPTIONS.map((opt) => {
               const active = filters.marketStrategy === opt.id;
@@ -377,7 +512,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               min={0}
               value={filters.minHourlyVolumeEx}
               onChange={(e) => handleMinLiqInput(e.target.value)}
-              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
             />
           </div>
           <div className="space-y-1">
@@ -394,7 +529,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               value={filters.maxGold === null ? '' : filters.maxGold}
               onChange={(e) => handleMaxGoldInput(e.target.value)}
               placeholder="Any"
-              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-1 text-xs num text-[#e5e7eb] placeholder:text-[#525c70] focus:border-[#d99a38] focus:outline-none"
+              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 text-xs num text-[#e5e7eb] placeholder:text-[#525c70] focus:border-[#d99a38] focus:outline-none"
             />
           </div>
         </div>
@@ -411,7 +546,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 profitableOnly: !prev.profitableOnly,
               }))
             }
-            className={`px-2 py-1.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
               filters.profitableOnly
                 ? 'border-[#1a543a] bg-[#0d2219] text-[#4ade80]'
                 : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
@@ -439,7 +574,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 hideLiquidityWarnings: !prev.hideLiquidityWarnings,
               }))
             }
-            className={`px-2 py-1.5 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
               filters.hideLiquidityWarnings
                 ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
                 : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
@@ -459,7 +594,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
 
         {/* Item Categories 2-Column Fixed-Width Grid */}
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[#8b95a8]">
               Item Categories{' '}
@@ -493,7 +628,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => toggleCategory(cat)}
-                  className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                  className={`px-2 py-0.5 rounded border text-[11px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
                     active
                       ? 'border-[#374156] bg-[#181d29] text-[#e5e7eb]'
                       : 'border-[#1d222e] bg-[#0e1117] text-[#525c70] hover:text-[#8b95a8]'
@@ -512,7 +647,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
 
         {/* Pinned Bottom 1-Line Collapsed Bar: Graph / Payload Preview */}
-        <div className="mt-auto pt-2 border-t border-[#1f2430]">
+        <div className="mt-auto pt-1.5 border-t border-[#1f2430]">
           <button
             type="button"
             onClick={() => setPayloadExpanded((v) => !v)}
@@ -544,7 +679,15 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
       <FloatingTooltip anchorRect={limitTipRect} placement="left" maxWidth={230}>
         <div className="text-[11px] text-[#cbd5e1]">
           <span className="font-semibold text-[#e8b04b]">Limit (Maker) Mode</span>{' '}
-          scans bid/ask orderbook spreads. Scheduled for Stage 2 live API integration.
+          scans bid/ask orderbook spreads. Scheduled for a future stage.
+        </div>
+      </FloatingTooltip>
+
+      <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={240}>
+        <div className="text-[11px] text-[#cbd5e1] leading-relaxed">
+          Live <span className="font-semibold text-[#56c8e0]">TRADE</span> prices
+          coming in Stage 3 — Hybrid currently evaluates live{' '}
+          <span className="font-semibold text-[#e8b04b]">ALVA</span> loops.
         </div>
       </FloatingTooltip>
     </aside>
