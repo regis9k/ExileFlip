@@ -18,9 +18,12 @@ const STORAGE_KEYS = {
 } as const;
 
 export const DEFAULT_LEAGUES = [
-  'Rise of the Abyssal',
-  'Dawn of the Hunt',
+  'Forbidden Rites',
+  'HC Forbidden Rites',
+  'Runes of Aldur',
+  'HC Runes of Aldur',
   'Standard',
+  'Hardcore',
 ];
 
 export interface UiPreferences {

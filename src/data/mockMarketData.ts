@@ -494,7 +494,7 @@ const RAW_EDGES: RawEdge[] = [
 
 export function createMockSnapshot(
   updatedAt = '2026-12-07T19:20:00.000Z',
-  league = 'Dawn of the Hunt',
+  league = 'Forbidden Rites',
   options?: { isFallback?: boolean; statusReason?: string }
 ): MarketSnapshot {
   const edges: MarketEdge[] = RAW_EDGES.map((raw, idx) => ({

@@ -73,6 +73,36 @@ export interface EndpointDiagnostic {
   error?: string;
 }
 
+export interface DetailsProbeSample {
+  url: string;
+  status: number | 'timeout' | 'error';
+  topKeys: string[];
+  sample: unknown;
+  error?: string;
+}
+
+export interface IndexStateSample {
+  url: string;
+  status: number | 'timeout' | 'error';
+  topKeys: string[];
+  economyLeagues: unknown[];
+  error?: string;
+}
+
+export interface OverviewSample {
+  category: string;
+  topKeys: string[];
+  core: unknown;
+  lines: unknown[];
+  items: unknown[];
+}
+
+export interface UpstreamSamplePayloads {
+  indexStateSample?: IndexStateSample;
+  overviewSample?: OverviewSample;
+  detailsProbe?: DetailsProbeSample;
+}
+
 export interface MarketDiagnostics {
   providerTried: string[];
   endpointResults: EndpointDiagnostic[];
@@ -80,7 +110,9 @@ export interface MarketDiagnostics {
   mappedItems: number;
   generatedEdges: number;
   dualSideEdges: number;
+  synthesizedEdges?: number;
   elapsedMs: number;
+  samplePayloads?: UpstreamSamplePayloads;
 }
 
 export interface MarketSnapshot {
@@ -100,6 +132,7 @@ export interface LeagueListResponse {
   leagues: string[];
   defaultLeague: string;
   source: string;
+  rawLeaguesSample?: unknown;
 }
 
 export interface StepOverride {

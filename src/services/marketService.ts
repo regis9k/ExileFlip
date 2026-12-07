@@ -246,6 +246,9 @@ export async function fetchLeagues(): Promise<LeagueListResponse> {
               ? json.defaultLeague
               : clean[0],
           source: typeof json.source === 'string' ? json.source : 'live',
+          ...(json.rawLeaguesSample !== undefined
+            ? { rawLeaguesSample: json.rawLeaguesSample }
+            : {}),
         };
       }
     }

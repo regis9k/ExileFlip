@@ -146,12 +146,15 @@ export default function App() {
     []
   );
 
-  // Populate active PoE 2 leagues on mount
+  // Populate active PoE 2 leagues on mount & auto-migrate stale saved leagues
   useEffect(() => {
     let cancelled = false;
     fetchLeagues().then((res) => {
       if (!cancelled && res.leagues.length > 0) {
         setLeagues(res.leagues);
+        setSelectedLeague((current) =>
+          res.leagues.includes(current) ? current : res.defaultLeague
+        );
       }
     });
     return () => {
@@ -497,16 +500,19 @@ export default function App() {
     try {
       const res = await fetchLeagues();
       setLeagues(res.leagues);
+      if (res.leagues.length > 0 && !res.leagues.includes(selectedLeague)) {
+        setSelectedLeague(res.defaultLeague);
+      }
       notify(
         res.source === 'fallback'
           ? 'Using default PoE 2 league list (preview fallback)'
-          : `Refreshed ${res.leagues.length} active PoE 2 leagues`,
+          : `Refreshed ${res.leagues.length} active PoE 2 leagues (${res.source})`,
         'info'
       );
     } finally {
       setIsRefreshingLeagues(false);
     }
-  }, [notify]);
+  }, [selectedLeague, notify]);
 
   const handleUpdateData = useCallback(async () => {
     setIsRefreshing(true);
