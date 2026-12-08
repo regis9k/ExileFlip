@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Pin,
   RotateCcw,
+  Scale,
   X,
 } from 'lucide-react';
 import type {
@@ -25,6 +26,14 @@ import {
   formatSignedInt,
   formatVolumeEx,
 } from '../utils/formatters';
+import {
+  computeRateDeltaPct,
+  formatAlvaMarketRatio,
+  formatUnitValue,
+  needsUnitNormalization,
+  normalizeToUnitRatio,
+  parseDecimalInput,
+} from '../utils/ratioFormat';
 
 import { HelpTooltip } from './HelpTooltip';
 import { ItemIcon } from './ItemIcon';
@@ -90,6 +99,11 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
   onNotify,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [ratioDrafts, setRatioDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setRatioDrafts({});
+  }, [loop?.loopKey]);
 
   useEffect(() => {
     if (!loop) return;
@@ -139,6 +153,71 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
     });
   };
 
+  const clearStepDrafts = (stepIndex?: number) => {
+    if (stepIndex === undefined) {
+      setRatioDrafts({});
+      return;
+    }
+    setRatioDrafts((prev) => {
+      const next = { ...prev };
+      delete next[`${stepIndex}:give`];
+      delete next[`${stepIndex}:get`];
+      return next;
+    });
+  };
+
+  const handleRatioDraftChange = (
+    stepIndex: number,
+    field: 'give' | 'get',
+    raw: string
+  ) => {
+    // Allow digits, at most one dot or comma, and whitespace while typing
+    if (!/^[\d\s.,]*$/.test(raw)) return;
+    const draftKey = `${stepIndex}:${field}`;
+    setRatioDrafts((prev) => ({ ...prev, [draftKey]: raw }));
+
+    const parsed = parseDecimalInput(raw);
+    if (parsed === null) return;
+
+    onUpdateOverrides(loop.loopKey, (prev) => {
+      const nextSteps = { ...(prev?.steps ?? {}) };
+      const curStep = { ...(nextSteps[stepIndex] ?? {}) };
+      curStep[field] = parsed;
+      nextSteps[stepIndex] = curStep;
+      return {
+        customBudgetUnits: prev?.customBudgetUnits,
+        steps: nextSteps,
+      };
+    });
+  };
+
+  const handleRatioDraftBlur = (stepIndex: number, field: 'give' | 'get') => {
+    const draftKey = `${stepIndex}:${field}`;
+    setRatioDrafts((prev) => {
+      if (!(draftKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
+  };
+
+  const handleNormalizeStepRatio = (step: SimulatedStep) => {
+    const norm = normalizeToUnitRatio(step.effectiveGive, step.effectiveGet);
+    if (!norm.valid) return;
+    clearStepDrafts(step.stepIndex);
+    onUpdateOverrides(loop.loopKey, (prev) => {
+      const nextSteps = { ...(prev?.steps ?? {}) };
+      const curStep = { ...(nextSteps[step.stepIndex] ?? {}) };
+      curStep.give = norm.unitGive;
+      curStep.get = norm.unitGet;
+      nextSteps[step.stepIndex] = curStep;
+      return {
+        customBudgetUnits: prev?.customBudgetUnits,
+        steps: nextSteps,
+      };
+    });
+  };
+
   const handleStepFieldChange = (
     stepIndex: number,
     field: 'give' | 'get' | 'goldFeePerUnit',
@@ -178,6 +257,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
   };
 
   const handleResetStep = (stepIndex: number) => {
+    clearStepDrafts(stepIndex);
     onUpdateOverrides(loop.loopKey, (prev) => {
       if (!prev) return undefined;
       const nextSteps = { ...prev.steps };
@@ -265,7 +345,10 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
               <HelpTooltip tooltipKey="calc_reset" placement="left">
                 <button
                   type="button"
-                  onClick={() => onResetOverrides(loop.loopKey)}
+                  onClick={() => {
+                    clearStepDrafts();
+                    onResetOverrides(loop.loopKey);
+                  }}
                   disabled={!hasOverrides}
                   className="px-2 py-1 rounded border border-[#232836] bg-[#161a23] hover:bg-[#1e2431] disabled:opacity-40 text-[11px] text-[#cbd5e1] flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
@@ -339,6 +422,47 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
             const fromNameCopyId = `from-name-${step.stepIndex}`;
             const toNameCopyId = `to-name-${step.stepIndex}`;
 
+            const snapNorm = normalizeToUnitRatio(
+              step.edge.instantGive,
+              step.edge.instantGet
+            );
+            const currentNorm = normalizeToUnitRatio(
+              step.effectiveGive,
+              step.effectiveGet
+            );
+            const showNormalizeBtn = needsUnitNormalization(
+              step.effectiveGive,
+              step.effectiveGet
+            );
+            const rateDeltaPct = step.isRateModified
+              ? computeRateDeltaPct(
+                  step.effectiveGive,
+                  step.effectiveGet,
+                  step.edge.instantGive,
+                  step.edge.instantGet
+                )
+              : null;
+
+            const giveDraftKey = `${step.stepIndex}:give`;
+            const getDraftKey = `${step.stepIndex}:get`;
+            const giveInputValue =
+              giveDraftKey in ratioDrafts
+                ? ratioDrafts[giveDraftKey]
+                : formatUnitValue(step.effectiveGive);
+            const getInputValue =
+              getDraftKey in ratioDrafts
+                ? ratioDrafts[getDraftKey]
+                : formatUnitValue(step.effectiveGet);
+
+            const isGiveAnchor =
+              !showNormalizeBtn &&
+              currentNorm.valid &&
+              currentNorm.variableSide === 'get';
+            const isGetAnchor =
+              !showNormalizeBtn &&
+              currentNorm.valid &&
+              currentNorm.variableSide === 'give';
+
             return (
               <div
                 key={step.stepIndex}
@@ -353,7 +477,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
               >
                 {/* Step Header with Fixed-Width Clickable ALVA | TRADE Switcher */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span className="num text-[11px] font-bold text-[#8b95a8] whitespace-nowrap">
                       Step {step.stepIndex + 1}
                     </span>
@@ -396,7 +520,10 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                     </HelpTooltip>
 
                     {stepModified && (
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-[#0e2229] border border-[#1d5869] text-[#56c8e0] whitespace-nowrap">
+                      <span
+                        data-testid={`step-modified-badge-${step.stepIndex}`}
+                        className="px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wider bg-[#0e2229] border border-[#1d5869] text-[#56c8e0] whitespace-nowrap"
+                      >
                         Modified
                       </span>
                     )}
@@ -475,68 +602,181 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   </span>
                 </div>
 
-                {/* Manual Rate Correction (Alva Alt-Inspect Format) */}
-                <HelpTooltip
-                  tooltipKey="calc_ratio"
-                  placement="left"
-                  className="block rounded border border-[#232836] bg-[#0c0f15] px-2.5 py-2"
-                >
-                  <div className="flex items-center justify-between text-[10px] text-[#647084] mb-1.5">
-                    <span>Exchange Ratio (Alt-Inspect Format)</span>
-                    <span className="num">
-                      Snapshot: {step.edge.instantGive} : {step.edge.instantGet}
-                    </span>
+                {/* Alva Market Ratio Preview + Unit-1 Editable Inputs + Profitability Direction */}
+                <div className="rounded border border-[#232836] bg-[#0c0f15] px-2.5 py-2 space-y-2">
+                  {/* Top Strip: Alva In-Game Market Ratio (Want : Have) */}
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#1b202c]">
+                    <HelpTooltip
+                      tooltipKey="calc_alva_market_ratio"
+                      placement="left"
+                    >
+                      <span className="text-[10px] font-medium text-[#94a3b8] cursor-help whitespace-nowrap">
+                        Alva Market Ratio (Want : Have)
+                      </span>
+                    </HelpTooltip>
+                    <HelpTooltip
+                      tooltipKey="calc_alva_market_ratio"
+                      placement="left"
+                    >
+                      <span
+                        data-testid={`step-alva-ratio-${step.stepIndex}`}
+                        className="num text-xs font-bold text-[#f3d18d] bg-[#241c0e]/75 border border-[#6e4e1c]/65 px-1.5 py-0.5 rounded whitespace-nowrap cursor-help"
+                      >
+                        {formatAlvaMarketRatio(
+                          step.effectiveGive,
+                          step.effectiveGet
+                        )}
+                      </span>
+                    </HelpTooltip>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 flex items-center gap-1.5">
+
+                  {/* Sub-header: Snapshot Reference + Live Rate Delta Pill + Optional 1-Click Normalize Button */}
+                  <div className="flex items-center justify-between gap-2 min-h-[20px] text-[10px] text-[#647084]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <HelpTooltip tooltipKey="calc_ratio" placement="left">
+                        <span className="num cursor-help whitespace-nowrap">
+                          Snapshot: {formatUnitValue(snapNorm.unitGive)} :{' '}
+                          {formatUnitValue(snapNorm.unitGet)}
+                        </span>
+                      </HelpTooltip>
+                      {rateDeltaPct !== null && rateDeltaPct > 0.05 && (
+                        <span
+                          data-testid={`step-rate-delta-${step.stepIndex}`}
+                          className="px-1.5 py-0.5 rounded text-[9px] font-bold num tracking-tight bg-[#0d2419] border border-[#1a543a] text-[#4ade80] whitespace-nowrap"
+                        >
+                          Better (+{rateDeltaPct.toFixed(1)}%)
+                        </span>
+                      )}
+                      {rateDeltaPct !== null && rateDeltaPct < -0.05 && (
+                        <span
+                          data-testid={`step-rate-delta-${step.stepIndex}`}
+                          className="px-1.5 py-0.5 rounded text-[9px] font-bold num tracking-tight bg-[#2a1117] border border-[#6b2131] text-[#f87171] whitespace-nowrap"
+                        >
+                          Worse ({rateDeltaPct.toFixed(1)}%)
+                        </span>
+                      )}
+                    </div>
+                    {showNormalizeBtn && (
+                      <button
+                        type="button"
+                        data-testid={`normalize-ratio-step-${step.stepIndex}`}
+                        onClick={() => handleNormalizeStepRatio(step)}
+                        title="Normalize both sides so the smaller side equals 1"
+                        className="px-1.5 py-0.5 rounded border border-[#1d5869] bg-[#0e2229] hover:bg-[#14303a] text-[10px] font-medium text-[#7dd3fc] inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Scale className="w-2.5 h-2.5 shrink-0" />
+                        <span>Normalize to 1</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Unit-1 Editable Inputs (Give I Have : Get I Want) */}
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+                    {/* Left: Give (I Have) */}
+                    <div className="min-w-0">
                       <label
                         htmlFor={`step-${step.stepIndex}-give`}
-                        className="text-[11px] text-[#8b95a8] shrink-0"
+                        className="block text-[10px] text-[#8b95a8] mb-0.5 truncate"
                       >
-                        Give
+                        Give (I Have)
                       </label>
                       <input
                         id={`step-${step.stepIndex}-give`}
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={step.effectiveGive}
+                        data-testid={`step-give-input-${step.stepIndex}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={giveInputValue}
                         onChange={(e) =>
-                          handleStepFieldChange(
+                          handleRatioDraftChange(
                             step.stepIndex,
                             'give',
                             e.target.value
                           )
                         }
-                        className="w-full rounded border border-[#2b3142] bg-[#121620] px-2 py-1 text-right text-xs num text-[#e5e7eb] focus:border-[#56c8e0] focus:outline-none"
+                        onBlur={() =>
+                          handleRatioDraftBlur(step.stepIndex, 'give')
+                        }
+                        className={`w-full rounded border px-2 py-1 text-right text-xs num focus:border-[#56c8e0] focus:text-[#f3f4f6] focus:outline-none transition-colors ${
+                          isGiveAnchor
+                            ? 'border-[#1f2430] bg-[#0e1117] text-[#647084]'
+                            : 'border-[#3a455d] bg-[#141925] text-[#f3f4f6] font-semibold'
+                        }`}
                       />
+                      {currentNorm.valid &&
+                        currentNorm.variableSide === 'give' && (
+                          <div
+                            data-testid={`step-dir-hint-${step.stepIndex}`}
+                            className="mt-1 flex items-center justify-end gap-1.5 text-[10px] leading-tight whitespace-nowrap"
+                          >
+                            <span className="text-[#4ade80] font-medium">
+                              ↓ lower = better
+                            </span>
+                            <span className="text-[#f87171]/80">↑ worse</span>
+                          </div>
+                        )}
                     </div>
-                    <span className="num text-xs font-bold text-[#647084]">:</span>
-                    <div className="flex-1 flex items-center gap-1.5">
+
+                    <span className="pt-5 num text-xs font-bold text-[#647084]">
+                      :
+                    </span>
+
+                    {/* Right: Get (I Want) */}
+                    <div className="min-w-0">
                       <label
                         htmlFor={`step-${step.stepIndex}-get`}
-                        className="text-[11px] text-[#8b95a8] shrink-0"
+                        className="block text-[10px] text-[#8b95a8] mb-0.5 truncate"
                       >
-                        Get
+                        Get (I Want)
                       </label>
                       <input
                         id={`step-${step.stepIndex}-get`}
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={step.effectiveGet}
+                        data-testid={`step-get-input-${step.stepIndex}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={getInputValue}
                         onChange={(e) =>
-                          handleStepFieldChange(
+                          handleRatioDraftChange(
                             step.stepIndex,
                             'get',
                             e.target.value
                           )
                         }
-                        className="w-full rounded border border-[#2b3142] bg-[#121620] px-2 py-1 text-right text-xs num text-[#e5e7eb] focus:border-[#56c8e0] focus:outline-none"
+                        onBlur={() =>
+                          handleRatioDraftBlur(step.stepIndex, 'get')
+                        }
+                        className={`w-full rounded border px-2 py-1 text-right text-xs num focus:border-[#56c8e0] focus:text-[#f3f4f6] focus:outline-none transition-colors ${
+                          isGetAnchor
+                            ? 'border-[#1f2430] bg-[#0e1117] text-[#647084]'
+                            : 'border-[#3a455d] bg-[#141925] text-[#f3f4f6] font-semibold'
+                        }`}
                       />
+                      {currentNorm.valid &&
+                        currentNorm.variableSide === 'get' && (
+                          <div
+                            data-testid={`step-dir-hint-${step.stepIndex}`}
+                            className="mt-1 flex items-center justify-end gap-1.5 text-[10px] leading-tight whitespace-nowrap"
+                          >
+                            <span className="text-[#4ade80] font-medium">
+                              ↑ higher = better
+                            </span>
+                            <span className="text-[#f87171]/80">↓ worse</span>
+                          </div>
+                        )}
                     </div>
                   </div>
-                </HelpTooltip>
+
+                  {currentNorm.valid &&
+                    currentNorm.variableSide === 'equal' && (
+                      <div
+                        data-testid={`step-dir-hint-${step.stepIndex}`}
+                        className="text-center text-[10px] text-[#4ade80] font-medium leading-tight"
+                      >
+                        Give ↓ / Get ↑ better
+                      </div>
+                    )}
+                </div>
 
                 {/* Exact Integer Execution Readout */}
                 {!step.executable ? (

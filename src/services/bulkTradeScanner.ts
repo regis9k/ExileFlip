@@ -5,6 +5,7 @@ import type {
   MarketEdge,
   MarketSnapshot,
 } from '../types/market';
+import { formatUnitValue, normalizeToUnitRatio } from '../utils/ratioFormat';
 import { getCachedStaticTags, STATIC_TAGS_TTL_MS } from './cacheDb';
 import {
   queryExchangeViaBridge,
@@ -341,35 +342,18 @@ export function decimalToRatio(rate: number): { give: number; get: number } {
 }
 
 /**
- * Normalizes raw offer amounts (`exchangeAmount` paid : `itemAmount` received) into exact integers.
+ * Normalizes raw offer amounts (`exchangeAmount` paid : `itemAmount` received)
+ * into Alva-compatible unit-1 ratios (`1 : X` or `X : 1`, up to 2 decimals).
  */
 export function normalizeOfferRatio(
   exchangeAmount: number,
   itemAmount: number
 ): { give: number; get: number } {
-  if (
-    !Number.isFinite(exchangeAmount) ||
-    !Number.isFinite(itemAmount) ||
-    exchangeAmount <= 0 ||
-    itemAmount <= 0
-  ) {
+  const norm = normalizeToUnitRatio(exchangeAmount, itemAmount);
+  if (!norm.valid) {
     return { give: 1, get: 1 };
   }
-
-  const isExInt = Math.abs(exchangeAmount - Math.round(exchangeAmount)) < 1e-6;
-  const isItemInt = Math.abs(itemAmount - Math.round(itemAmount)) < 1e-6;
-
-  if (isExInt && isItemInt) {
-    const rawGive = Math.max(1, Math.round(exchangeAmount));
-    const rawGet = Math.max(1, Math.round(itemAmount));
-    const d = gcd(rawGive, rawGet);
-    return {
-      give: Math.max(1, Math.round(rawGive / d)),
-      get: Math.max(1, Math.round(rawGet / d)),
-    };
-  }
-
-  return decimalToRatio(itemAmount / exchangeAmount);
+  return { give: norm.unitGive, get: norm.unitGet };
 }
 
 function getHeaderValue(rawHeaders: string, name: string): string | null {
@@ -826,7 +810,7 @@ export function parseExchangeOffersAndTrim(params: {
   return {
     edge,
     offersFound: candidates.length,
-    ratioText: `${give}:${get}`,
+    ratioText: `${formatUnitValue(give)}:${formatUnitValue(get)}`,
   };
 }
 
@@ -848,7 +832,13 @@ export function mergeTradeEdgesIntoSnapshot(
   for (const edge of tradeEdges) {
     if (edge.market !== 'TRADE') continue;
     if (!validItemIds.has(edge.from) || !validItemIds.has(edge.to)) continue;
-    incomingByPair.set(`${edge.from}->${edge.to}`, edge);
+    const norm = normalizeToUnitRatio(edge.instantGive, edge.instantGet);
+    const normalizedEdge =
+      norm.valid &&
+      (edge.instantGive !== norm.unitGive || edge.instantGet !== norm.unitGet)
+        ? { ...edge, instantGive: norm.unitGive, instantGet: norm.unitGet }
+        : edge;
+    incomingByPair.set(`${edge.from}->${edge.to}`, normalizedEdge);
   }
 
   if (incomingByPair.size === 0) {

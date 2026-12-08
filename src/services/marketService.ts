@@ -10,6 +10,7 @@ import {
   type MarketSnapshot,
   type SnapshotSource,
 } from '../types/market';
+import { normalizeToUnitRatio } from '../utils/ratioFormat';
 import { SCHEMA_VERSION } from '../version';
 import {
   clearCachedSnapshots,
@@ -27,6 +28,27 @@ export interface FetchSnapshotOptions {
 }
 
 const VALID_CATEGORIES = new Set<string>(ALL_CATEGORIES);
+
+function normalizeSnapshotEdges(snapshot: MarketSnapshot): MarketSnapshot {
+  return {
+    ...snapshot,
+    edges: snapshot.edges.map((edge) => {
+      const norm = normalizeToUnitRatio(edge.instantGive, edge.instantGet);
+      if (!norm.valid) return edge;
+      if (
+        edge.instantGive === norm.unitGive &&
+        edge.instantGet === norm.unitGet
+      ) {
+        return edge;
+      }
+      return {
+        ...edge,
+        instantGive: norm.unitGive,
+        instantGet: norm.unitGet,
+      };
+    }),
+  };
+}
 
 function normalizeExternalSnapshotPayload(
   raw: unknown,
@@ -104,6 +126,8 @@ function normalizeExternalSnapshotPayload(
     ) {
       continue;
     }
+    const norm = normalizeToUnitRatio(instantGive, instantGet);
+    if (!norm.valid) continue;
     const hourlyVolumeEx = Number(rec.hourlyVolumeEx ?? 100);
     edges.push({
       id:
@@ -113,8 +137,8 @@ function normalizeExternalSnapshotPayload(
       from: rec.from,
       to: rec.to,
       market: rec.market === 'TRADE' ? 'TRADE' : 'ALVA',
-      instantGive,
-      instantGet,
+      instantGive: norm.unitGive,
+      instantGet: norm.unitGet,
       limitGive: typeof rec.limitGive === 'number' ? rec.limitGive : null,
       limitGet: typeof rec.limitGet === 'number' ? rec.limitGet : null,
       hourlyVolumeEx:
@@ -173,7 +197,7 @@ export async function fetchMarketSnapshot(
     if (!forceRefresh) {
       const cachedMock = await getCachedSnapshot(league, 'MOCK');
       if (cachedMock && !cachedMock.isFallback) {
-        return cachedMock;
+        return normalizeSnapshotEdges(cachedMock);
       }
     } else {
       await new Promise((r) => setTimeout(r, 150));
@@ -189,7 +213,7 @@ export async function fetchMarketSnapshot(
   if (!forceRefresh) {
     const cachedLive = await getCachedSnapshot(league, 'LIVE', LIVE_CACHE_TTL_MS);
     if (cachedLive && cachedLive.source !== 'mock') {
-      return cachedLive;
+      return normalizeSnapshotEdges(cachedLive);
     }
   }
 

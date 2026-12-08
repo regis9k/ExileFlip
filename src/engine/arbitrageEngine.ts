@@ -11,6 +11,11 @@ import type {
   SimulatedStep,
   StepOverride,
 } from '../types/market';
+import {
+  RATIO_MATCH_EPS,
+  needsUnitNormalization,
+  ratiosApproximatelyEqual,
+} from '../utils/ratioFormat';
 
 export interface GraphIndex {
   itemMap: Map<string, Item>;
@@ -103,9 +108,17 @@ export function simulateLoop({
       stepOverride?.give !== undefined ? stepOverride.give : edge.instantGive;
     const effectiveGet =
       stepOverride?.get !== undefined ? stepOverride.get : edge.instantGet;
+    const hasRateOverride =
+      stepOverride?.give !== undefined || stepOverride?.get !== undefined;
     const isRateModified =
-      (stepOverride?.give !== undefined && stepOverride.give !== edge.instantGive) ||
-      (stepOverride?.get !== undefined && stepOverride.get !== edge.instantGet);
+      hasRateOverride &&
+      (needsUnitNormalization(effectiveGive, effectiveGet) ||
+        !ratiosApproximatelyEqual(
+          effectiveGive,
+          effectiveGet,
+          edge.instantGive,
+          edge.instantGet
+        ));
 
     const baseGoldFee =
       customGoldFees && customGoldFees[toItem.id] !== undefined
@@ -289,11 +302,32 @@ export function pruneMatchingOverrides(
       nextStepOv.market = stepOv.market;
     }
     const effectiveMarket = nextStepOv.market ?? edge.market;
-    if (stepOv.give !== undefined && stepOv.give !== edge.instantGive) {
-      nextStepOv.give = stepOv.give;
-    }
-    if (stepOv.get !== undefined && stepOv.get !== edge.instantGet) {
-      nextStepOv.get = stepOv.get;
+    const hasRateOv = stepOv.give !== undefined || stepOv.get !== undefined;
+    if (hasRateOv) {
+      const candGive = stepOv.give ?? edge.instantGive;
+      const candGet = stepOv.get ?? edge.instantGet;
+      const keepRateOverride =
+        needsUnitNormalization(candGive, candGet) ||
+        !ratiosApproximatelyEqual(
+          candGive,
+          candGet,
+          edge.instantGive,
+          edge.instantGet
+        );
+      if (keepRateOverride) {
+        if (
+          stepOv.give !== undefined &&
+          Math.abs(stepOv.give - edge.instantGive) > RATIO_MATCH_EPS
+        ) {
+          nextStepOv.give = stepOv.give;
+        }
+        if (
+          stepOv.get !== undefined &&
+          Math.abs(stepOv.get - edge.instantGet) > RATIO_MATCH_EPS
+        ) {
+          nextStepOv.get = stepOv.get;
+        }
+      }
     }
     if (
       effectiveMarket === 'ALVA' &&

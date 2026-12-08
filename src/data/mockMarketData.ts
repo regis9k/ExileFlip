@@ -1,4 +1,5 @@
 import type { Item, MarketEdge, MarketSnapshot } from '../types/market';
+import { normalizeToUnitRatio } from '../utils/ratioFormat';
 import { SCHEMA_VERSION } from '../version';
 
 export const MOCK_ITEMS: Item[] = [
@@ -497,19 +498,22 @@ export function createMockSnapshot(
   league = 'Forbidden Rites',
   options?: { isFallback?: boolean; statusReason?: string }
 ): MarketSnapshot {
-  const edges: MarketEdge[] = RAW_EDGES.map((raw, idx) => ({
-    id: `e_${idx + 1}_${raw.from}_${raw.to}_${raw.market.toLowerCase()}`,
-    from: raw.from,
-    to: raw.to,
-    market: raw.market,
-    instantGive: raw.give,
-    instantGet: raw.get,
-    limitGive: null,
-    limitGet: null,
-    hourlyVolumeEx: raw.vol,
-    minBulkStock: raw.minStock,
-    updatedAt,
-  }));
+  const edges: MarketEdge[] = RAW_EDGES.map((raw, idx) => {
+    const norm = normalizeToUnitRatio(raw.give, raw.get);
+    return {
+      id: `e_${idx + 1}_${raw.from}_${raw.to}_${raw.market.toLowerCase()}`,
+      from: raw.from,
+      to: raw.to,
+      market: raw.market,
+      instantGive: norm.unitGive,
+      instantGet: norm.unitGet,
+      limitGive: null,
+      limitGet: null,
+      hourlyVolumeEx: raw.vol,
+      minBulkStock: raw.minStock,
+      updatedAt,
+    };
+  });
 
   return {
     version: SCHEMA_VERSION,

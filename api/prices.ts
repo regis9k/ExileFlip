@@ -10,6 +10,7 @@ import type {
   SnapshotSource,
   UpstreamSamplePayloads,
 } from '../src/types/market';
+import { normalizeToUnitRatio } from '../src/utils/ratioFormat';
 
 // Lightweight structural interfaces (zero @vercel/node dependency)
 export interface ApiRequest {
@@ -1267,6 +1268,11 @@ export function buildLiveGraph(
     ) {
       return false;
     }
+    const norm = normalizeToUnitRatio(give, get);
+    if (!norm.valid) {
+      return false;
+    }
+
     const key = `${from}->${to}`;
     if (coveredEdgeKeys.has(key)) return false;
     coveredEdgeKeys.add(key);
@@ -1276,8 +1282,8 @@ export function buildLiveGraph(
       from,
       to,
       market: 'ALVA',
-      instantGive: Math.max(1, Math.round(give)),
-      instantGet: Math.max(1, Math.round(get)),
+      instantGive: norm.unitGive,
+      instantGet: norm.unitGet,
       limitGive: null,
       limitGet: null,
       hourlyVolumeEx: Math.max(1, Math.round(hourlyVolumeEx)),
@@ -1300,15 +1306,19 @@ export function buildLiveGraph(
     if (!ratio) {
       return { added: false, give: 1, get: 1 };
     }
+    const norm = normalizeToUnitRatio(ratio.give, ratio.get);
+    if (!norm.valid) {
+      return { added: false, give: 1, get: 1 };
+    }
     const added = pushExactRatioEdge(
       from,
       to,
-      ratio.give,
-      ratio.get,
+      norm.unitGive,
+      norm.unitGet,
       hourlyVolumeEx,
       tag
     );
-    return { added, give: ratio.give, get: ratio.get };
+    return { added, give: norm.unitGive, get: norm.unitGet };
   };
 
   // 1. Emit real per-pair edges from `details` first (dual-side pairs first so they win deduplication)

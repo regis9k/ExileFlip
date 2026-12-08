@@ -394,5 +394,57 @@ test('configurable liqWarnPct computes safeBudgetCapEx, budgetVolSharePct, bottl
   assert.equal(clampLiqWarnPct(75.4), 75);
 });
 
+test('decimal unit-1 ratios compute exact integer spent/received/leftover, keep mock snapshot unit-1, and prune within 1e-4 epsilon', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
 
+  // Every mock snapshot edge must be unit-1 normalized
+  for (const edge of snapshot.edges) {
+    assert.equal(
+      Math.min(edge.instantGive, edge.instantGet),
+      1,
+      `Expected unit-1 ratio on ${edge.id}, got ${edge.instantGive}:${edge.instantGet}`
+    );
+  }
 
+  // Simulate 300 Ex at Give 8.89 : Get 1 -> received = 33, spent = ceil(33 * 8.89) = 294, leftover = 6
+  const baseE1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
+  )!;
+  const baseE2 = snapshot.edges.find(
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+  )!;
+
+  const decimalE1 = { ...baseE1, instantGive: 8.89, instantGet: 1 };
+  const decimalE2 = { ...baseE2, instantGive: 1, instantGet: 10 };
+
+  const sim = simulateLoop({
+    edges: [decimalE1, decimalE2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+  });
+
+  assert.equal(sim.executable, true);
+  assert.equal(sim.steps[0].received, 33);
+  assert.equal(sim.steps[0].spent, 294);
+  assert.equal(sim.leftoverStart, 6);
+  assert.equal(sim.steps[0].isRateModified, false);
+
+  // Override matching within 1e-4 epsilon auto-clears completely
+  const withinEps = pruneMatchingOverrides(
+    { steps: { 0: { give: 8.89004, get: 1 } } },
+    [decimalE1, decimalE2],
+    graph.itemMap,
+    300
+  );
+  assert.equal(withinEps, undefined);
+
+  // Two non-1 manual inputs (e.g. 80:9 vs 8.89:1) stay intact until user clicks Normalize to 1
+  const nonUnitManual = pruneMatchingOverrides(
+    { steps: { 0: { give: 80, get: 9 } } },
+    [decimalE1, decimalE2],
+    graph.itemMap,
+    300
+  );
+  assert.deepEqual(nonUnitManual, { steps: { 0: { give: 80, get: 9 } } });
+});

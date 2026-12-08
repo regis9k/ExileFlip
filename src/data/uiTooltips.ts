@@ -304,10 +304,20 @@ export const UI_TOOLTIPS = {
     description:
       'Override whether this hop executes at Alva (Gold fee) or via conventional PoE 2 Bulk Trade (0 Gold, live trade search).',
   },
-  calc_ratio: {
-    title: 'Manual Ratio Override (Give : Get)',
+  calc_alva_market_ratio: {
+    title: 'Alva In-Game Market Ratio (Want : Have)',
     description:
-      'Type the live ratio from Alva’s Alt-inspect window or PoE 2 Trade to recalculate exact integer profit in real time.',
+      'Matches Alva’s in-game "Market Ratio" box where I WANT is on the left and I HAVE is on the right, with the smaller side normalized to 1.',
+  },
+  calc_ratio: {
+    title: 'Unit-1 Exchange Ratio (Give : Get)',
+    description:
+      'Normalized to Alva’s 1 : X / X : 1 format so you can compare directly against the in-game Market Ratio banner (Want : Have). Accepts decimals with "." or ",".',
+    example: {
+      heading: 'Reading the direction hint:',
+      body: 'On "Give 8.89 : Get 1", lower Give (↓) means paying fewer orbs per unit (better). On "Give 1 : Get 1000", higher Get (↑) means receiving more orbs (better).',
+      tip: 'Tip: If you type two non-1 numbers (e.g. 31 : 3), click "Normalize to 1" to snap to 10.33 : 1.',
+    },
   },
   calc_gold_unit: {
     title: 'Step Gold Fee per Unit',

@@ -205,9 +205,11 @@ test('parseExchangeOffersAndTrim handles < skipTop + 1 conservative fallback, < 
   assert.ok(outlier.skipReason?.includes('Outlier rejected'));
 });
 
-test('normalizeOfferRatio handles both integers and decimals cleanly', () => {
+test('normalizeOfferRatio normalizes both integers and decimals to Alva unit-1 ratios', () => {
   assert.deepEqual(normalizeOfferRatio(30, 15), { give: 2, get: 1 });
-  assert.deepEqual(normalizeOfferRatio(1.5, 1), { give: 3, get: 2 });
+  assert.deepEqual(normalizeOfferRatio(1.5, 1), { give: 1.5, get: 1 });
+  assert.deepEqual(normalizeOfferRatio(31, 3), { give: 10.33, get: 1 });
+  assert.deepEqual(normalizeOfferRatio(3, 31), { give: 1, get: 10.33 });
 });
 
 test('selectScanPairs caps Fast Safe (12), Standard (24), Deep Active (36) and computes conservative minStock', () => {
