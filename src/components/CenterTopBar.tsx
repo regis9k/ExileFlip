@@ -251,7 +251,7 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
             type="button"
             data-testid="top-trade-sync-btn"
             onClick={onOpenTradeSync}
-            className={`px-2 2xl:px-2.5 py-1.5 rounded border text-[11px] 2xl:text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer min-w-[92px] 2xl:min-w-[100px] ${
+            className={`px-2 2xl:px-2.5 py-1.5 rounded border text-[11px] 2xl:text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer min-w-[104px] 2xl:min-w-[114px] ${
               liveTradeEdgeCount > 0 || isScanningTrade
                 ? 'border-[#1d5869] bg-[#0d2229] hover:bg-[#122f38] text-[#7dd3fc]'
                 : 'border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1]'
@@ -270,7 +270,7 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
             />
             <span className="num">
               {liveTradeEdgeCount > 0
-                ? `Trade: ${liveTradeEdgeCount}e`
+                ? `Trade: ${liveTradeEdgeCount} ${liveTradeEdgeCount === 1 ? 'pair' : 'pairs'}`
                 : 'Trade Sync'}
             </span>
           </button>

@@ -69,6 +69,10 @@ export const HelpTooltip: React.FC<HelpTooltipProps> = ({
     return <>{children}</>;
   }
 
+  const effectiveMaxWidth = resolvedEntry.example
+    ? Math.max(maxWidth, 305)
+    : maxWidth;
+
   return (
     <span
       ref={triggerRef}
@@ -81,15 +85,30 @@ export const HelpTooltip: React.FC<HelpTooltipProps> = ({
       <FloatingTooltip
         anchorRect={anchorRect}
         placement={placement}
-        maxWidth={maxWidth}
+        maxWidth={effectiveMaxWidth}
       >
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="text-[11px] font-semibold text-[#f3d18d] leading-snug">
             {resolvedEntry.title}
           </div>
           <p className="text-[11px] text-[#cbd5e1] leading-snug">
             {resolvedEntry.description}
           </p>
+          {resolvedEntry.example && (
+            <div className="rounded-r border-l-2 border-[#d99a38]/75 bg-[#0a0c11] px-2 py-1.5 space-y-1">
+              <div className="text-[10px] font-semibold text-[#e8b04b] leading-snug">
+                {resolvedEntry.example.heading}
+              </div>
+              <p className="text-[10.5px] text-[#cbd5e1] leading-snug">
+                {resolvedEntry.example.body}
+              </p>
+              {resolvedEntry.example.tip && (
+                <p className="text-[10px] text-[#94a3b8] leading-snug">
+                  {resolvedEntry.example.tip}
+                </p>
+              )}
+            </div>
+          )}
           {resolvedEntry.defaultValue && (
             <div className="pt-1 border-t border-[#1f2430] text-[10px] text-[#8b95a8]">
               Default:{' '}

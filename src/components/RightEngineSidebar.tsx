@@ -53,6 +53,8 @@ const SORT_OPTIONS: Array<{
   { id: 'realRoiPct', label: 'ROI %' },
 ];
 
+const LIQ_WARN_PRESETS = [20, 50, 100, 200] as const;
+
 export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   filters,
   onChangeFilters,
@@ -72,7 +74,14 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   const [payloadExpanded, setPayloadExpanded] = useState(false);
   const [strategyTipRect, setStrategyTipRect] = useState<DOMRect | null>(null);
   const [leagueMenuOpen, setLeagueMenuOpen] = useState(false);
+  const [liqWarnDraft, setLiqWarnDraft] = useState<string>(
+    String(filters.liqWarnPct)
+  );
   const leagueDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setLiqWarnDraft(String(filters.liqWarnPct));
+  }, [filters.liqWarnPct]);
 
   const safeDivPrice =
     Number.isFinite(divineRefPriceEx) && divineRefPriceEx > 0
@@ -146,6 +155,27 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
     }));
   };
 
+  const handleLiqWarnInput = (raw: string) => {
+    setLiqWarnDraft(raw);
+    if (raw.trim() === '') return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(1, Math.min(1000, Math.round(parsed)));
+    onChangeFilters((prev) => ({ ...prev, liqWarnPct: clamped }));
+  };
+
+  const handleLiqWarnBlur = () => {
+    const parsed = Number(liqWarnDraft);
+    const clamped =
+      Number.isFinite(parsed) && parsed > 0
+        ? Math.max(1, Math.min(1000, Math.round(parsed)))
+        : 20;
+    setLiqWarnDraft(String(clamped));
+    if (clamped !== filters.liqWarnPct) {
+      onChangeFilters((prev) => ({ ...prev, liqWarnPct: clamped }));
+    }
+  };
+
   const toggleCategory = (cat: ItemCategory) => {
     onChangeFilters((prev) => ({
       ...prev,
@@ -179,6 +209,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
       strategy: filters.marketStrategy,
       minLiqExH: filters.minHourlyVolumeEx,
       maxGold: filters.maxGold,
+      liqWarnPct: filters.liqWarnPct,
       bases: filters.selectedBaseCurrencies,
       graph: {
         items: diagnostics.totalItems,
@@ -197,10 +228,10 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   return (
     <aside
       aria-label="Arbitrage Engine and Quick Filters"
-      className="w-[315px] shrink-0 sticky top-0 h-screen bg-[#0d1015] border-l border-[#1f2430] p-2.5 flex flex-col gap-2 overflow-y-auto"
+      className="w-[315px] shrink-0 sticky top-0 h-screen bg-[#0d1015] border-l border-[#1f2430] p-2 flex flex-col gap-1.5 overflow-y-auto"
     >
       {/* TOP CARD: ARBITRAGE ENGINE */}
-      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 space-y-2 shrink-0">
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2 space-y-1.5 shrink-0">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             ARBITRAGE ENGINE
@@ -401,7 +432,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
       </section>
 
       {/* BOTTOM CARD: QUICK RADAR FILTERS */}
-      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2.5 flex flex-col gap-2 flex-1 min-h-0">
+      <section className="rounded-md border border-[#232836] bg-[#12151c] p-2 flex flex-col gap-1.5 flex-1 min-h-0">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             QUICK RADAR FILTERS
@@ -514,7 +545,10 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded border border-[#1d5869] bg-[#0d2229] text-[10px] font-semibold text-[#7dd3fc] num cursor-help whitespace-nowrap"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-[#56c8e0] shrink-0" />
-                <span>ALVA + TRADE ({liveTradeEdgeCount}e)</span>
+                <span>
+                  ALVA + TRADE ({liveTradeEdgeCount}{' '}
+                  {liveTradeEdgeCount === 1 ? 'pair' : 'pairs'})
+                </span>
               </span>
             ) : (
               isLiveAlvaOnlySnapshot && (
@@ -646,6 +680,69 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
           </HelpTooltip>
         </div>
 
+        {/* Liquidity Warning Threshold (% of 1h Vol) + Quick Presets */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <HelpTooltip
+              tooltipKey="flt_liq_warn_pct"
+              placement="left"
+              maxWidth={310}
+            >
+              <label
+                htmlFor="filter-liq-warn"
+                className="text-[11px] text-[#8b95a8] whitespace-nowrap cursor-help"
+              >
+                Liq. Warn (% of 1h Vol)
+              </label>
+            </HelpTooltip>
+            <HelpTooltip
+              tooltipKey="flt_liq_warn_pct"
+              placement="left"
+              maxWidth={310}
+            >
+              <div className="relative flex items-center shrink-0">
+                <input
+                  id="filter-liq-warn"
+                  data-testid="filter-liq-warn-input"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={liqWarnDraft}
+                  onChange={(e) => handleLiqWarnInput(e.target.value)}
+                  onBlur={handleLiqWarnBlur}
+                  className="w-[64px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 pr-5 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+                />
+                <span className="pointer-events-none absolute right-2 text-[10px] num text-[#647084]">
+                  %
+                </span>
+              </div>
+            </HelpTooltip>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {LIQ_WARN_PRESETS.map((pct) => {
+              const active = filters.liqWarnPct === pct;
+              return (
+                <button
+                  key={pct}
+                  type="button"
+                  data-testid={`liq-warn-preset-${pct}`}
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangeFilters((prev) => ({ ...prev, liqWarnPct: pct }))
+                  }
+                  className={`py-0.5 rounded border text-[11px] num font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
+                      : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
+                  }`}
+                >
+                  {pct}%
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Compact 2-Column Toggles */}
         <div className="grid grid-cols-2 gap-1.5">
           <HelpTooltip
@@ -683,7 +780,11 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
           </HelpTooltip>
 
           <HelpTooltip
-            tooltipKey="flt_hide_liq_warn"
+            entry={{
+              title: 'Hide Liquidity Warnings',
+              description: `Hides loops where your budget exceeds ${filters.liqWarnPct}% of the tightest step’s hourly volume (high slippage risk).`,
+              defaultValue: 'OFF',
+            }}
             placement="left"
             className="block w-full"
           >
@@ -781,7 +882,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
 
         {/* Pinned Bottom 1-Line Collapsed Bar: Graph / Payload Preview */}
-        <div className="mt-auto pt-1.5 border-t border-[#1f2430]">
+        <div className="mt-auto pt-1 border-t border-[#1f2430]">
           <HelpTooltip
             tooltipKey="flt_payload_preview"
             placement="left"
@@ -816,14 +917,21 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
       </section>
 
-      <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={260}>
+      <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={270}>
         {liveTradeEdgeCount > 0 ? (
           <div className="space-y-1 text-[11px] leading-relaxed">
             <div className="font-semibold text-[#7dd3fc]">
-              Live ALVA + TRADE Hybrid Graph ({liveTradeEdgeCount} TRADE edges)
+              Live ALVA + TRADE Hybrid Graph
             </div>
             <div className="text-[#cbd5e1]">
-              Conventional Bulk Trade hops cost <span className="text-[#4ade80] font-semibold">0 Gold</span> and are merged directly with Alva rates.
+              <span className="num font-semibold text-[#e5e7eb]">
+                {liveTradeEdgeCount}
+              </span>{' '}
+              live Bulk Trade{' '}
+              {liveTradeEdgeCount === 1 ? 'pair' : 'pairs'} merged into the
+              graph alongside Alva rates (
+              <span className="text-[#4ade80] font-semibold">0 Gold</span> on
+              TRADE hops).
             </div>
             {liveTradeScannedAt && (
               <div className="text-[10px] text-[#8b95a8] num pt-0.5 border-t border-[#1f2430]">

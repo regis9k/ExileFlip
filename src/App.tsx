@@ -41,6 +41,7 @@ import {
   encodeFiltersToHash,
   loadCustomGoldFees,
   loadDataSourceMode,
+  loadLiqWarnPct,
   loadLoopOverrides,
   loadPinnedLoops,
   loadPresetStore,
@@ -48,6 +49,7 @@ import {
   loadUiPrefs,
   saveCustomGoldFees,
   saveDataSourceMode,
+  saveLiqWarnPct,
   saveLoopOverrides,
   savePinnedLoops,
   savePresetStore,
@@ -124,13 +126,16 @@ export default function App() {
   );
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Filters (initialize from URL hash #s=... if present)
+  // Filters (initialize from URL hash #s=... if present, otherwise hydrate saved liqWarnPct)
   const [filters, setFilters] = useState<RadarFilters>(() => {
     if (typeof window !== 'undefined' && window.location.hash) {
       const decoded = decodeFiltersFromHash(window.location.hash);
       if (decoded) return decoded;
     }
-    return createDefaultFilters();
+    return {
+      ...createDefaultFilters(),
+      liqWarnPct: loadLiqWarnPct(),
+    };
   });
 
   // Persistent stores
@@ -325,6 +330,10 @@ export default function App() {
     saveLoopOverrides(loopOverridesMap);
   }, [loopOverridesMap]);
 
+  useEffect(() => {
+    saveLiqWarnPct(filters.liqWarnPct);
+  }, [filters.liqWarnPct]);
+
   // Merge live scanned TRADE edges alongside active snapshot edges
   const effectiveSnapshot = useMemo(
     () => mergeTradeEdgesIntoSnapshot(snapshot, liveTradeEdges),
@@ -421,6 +430,7 @@ export default function App() {
         budgetUnits: effectiveBudget,
         customGoldFees,
         overrides,
+        liqWarnPct: filters.liqWarnPct,
       });
 
       const baseline = simulateLoop({
@@ -428,6 +438,7 @@ export default function App() {
         itemMap: graphIndex.itemMap,
         budgetUnits: effectiveBudget,
         customGoldFees,
+        liqWarnPct: filters.liqWarnPct,
       });
 
       return {
@@ -439,6 +450,7 @@ export default function App() {
       selectedLoopKey,
       graphIndex,
       filters.budgetEx,
+      filters.liqWarnPct,
       customGoldFees,
       loopOverridesMap,
     ]);
@@ -482,6 +494,7 @@ export default function App() {
         budgetUnits: effectiveBudget,
         customGoldFees,
         overrides: ov,
+        liqWarnPct: filters.liqWarnPct,
       });
 
       const isModified = Boolean(
@@ -504,6 +517,7 @@ export default function App() {
     loopOverridesMap,
     graphIndex,
     filters.budgetEx,
+    filters.liqWarnPct,
     customGoldFees,
   ]);
 
@@ -916,7 +930,7 @@ export default function App() {
       setLiveTradeScannedAt(result.scannedAt);
       await saveCachedTradeEdges(selectedLeague, result.edges, result.scannedAt);
       notify(
-        `Merged ${result.edges.length} live TRADE edge${
+        `Merged ${result.edges.length} live TRADE pair${
           result.edges.length === 1 ? '' : 's'
         } for ${selectedLeague}`,
         'success'
@@ -956,7 +970,7 @@ export default function App() {
       stopTone: 'none',
       logs: [],
     }));
-    notify(`Cleared live TRADE edges for ${selectedLeague}`, 'info');
+    notify(`Cleared live TRADE pairs for ${selectedLeague}`, 'info');
   }, [selectedLeague, notify]);
 
   const topLoop = scanResult.loops[0] ?? null;

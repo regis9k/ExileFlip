@@ -15,6 +15,7 @@ const STORAGE_KEYS = {
   LOOP_OVERRIDES: 'exileflip_loop_overrides_v1',
   DATA_SOURCE_MODE: 'exileflip_data_source_mode_v1',
   SELECTED_LEAGUE: 'exileflip_selected_league_v1',
+  LIQ_WARN_PCT: 'exileflip_liq_warn_pct_v1',
 } as const;
 
 export const DEFAULT_LEAGUES = [
@@ -39,6 +40,7 @@ export function createDefaultFilters(): RadarFilters {
     sortField: 'profitPer1kGold',
     sortDirection: 'desc',
     minHourlyVolumeEx: 100,
+    liqWarnPct: 20,
     maxGold: null,
     profitableOnly: true,
     hideLiquidityWarnings: false,
@@ -153,6 +155,11 @@ export function sanitizeFilters(input: unknown): RadarFilters {
       ? Math.round(raw.minHourlyVolumeEx)
       : defaults.minHourlyVolumeEx;
 
+  const liqWarnPct =
+    typeof raw.liqWarnPct === 'number' && Number.isFinite(raw.liqWarnPct)
+      ? Math.max(1, Math.min(1000, Math.round(raw.liqWarnPct)))
+      : defaults.liqWarnPct;
+
   const maxGold =
     raw.maxGold === null
       ? null
@@ -172,6 +179,7 @@ export function sanitizeFilters(input: unknown): RadarFilters {
     sortField,
     sortDirection,
     minHourlyVolumeEx,
+    liqWarnPct,
     maxGold,
     profitableOnly:
       typeof raw.profitableOnly === 'boolean' ? raw.profitableOnly : defaults.profitableOnly,
@@ -340,6 +348,20 @@ export function saveSelectedLeague(league: string): void {
   }
 }
 
+export function loadLiqWarnPct(): number {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.LIQ_WARN_PCT);
+  if (!raw) return 20;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 20;
+  return Math.max(1, Math.min(1000, Math.round(parsed)));
+}
+
+export function saveLiqWarnPct(pct: number): void {
+  if (!Number.isFinite(pct)) return;
+  const clamped = Math.max(1, Math.min(1000, Math.round(pct)));
+  safeLocalStorageSet(STORAGE_KEYS.LIQ_WARN_PCT, String(clamped));
+}
+
 // =========================================================================
 // URL Hash State Encoding / Decoding (#s=...)
 // =========================================================================
@@ -351,6 +373,7 @@ interface CompactSharePayload {
   sf: RadarFilters['sortField'];
   sd: RadarFilters['sortDirection'];
   ml: number;
+  lw?: number;
   mg: number | null;
   po: boolean;
   hw: boolean;
@@ -395,6 +418,7 @@ export function encodeFiltersToHash(filters: RadarFilters): string {
     sf: filters.sortField,
     sd: filters.sortDirection,
     ml: filters.minHourlyVolumeEx,
+    lw: filters.liqWarnPct,
     mg: filters.maxGold,
     po: filters.profitableOnly,
     hw: filters.hideLiquidityWarnings,
@@ -427,6 +451,7 @@ export function decodeFiltersFromHash(hash: string): RadarFilters | null {
       sortField: parsed.sf,
       sortDirection: parsed.sd,
       minHourlyVolumeEx: parsed.ml,
+      liqWarnPct: parsed.lw,
       maxGold: parsed.mg,
       profitableOnly: parsed.po,
       hideLiquidityWarnings: parsed.hw,

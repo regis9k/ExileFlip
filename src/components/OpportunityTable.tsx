@@ -199,7 +199,7 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
           if (hiddenByLiqWarn > 0 && filters.hideLiquidityWarnings) {
             hints.push({
               id: 'liq-warn',
-              message: `${hiddenByLiqWarn} profitable ${hiddenByLiqWarn === 1 ? 'loop' : 'loops'} hidden by Hide Liq. Warn (budget > 20% hourly flow).`,
+              message: `${hiddenByLiqWarn} profitable ${hiddenByLiqWarn === 1 ? 'loop' : 'loops'} hidden by Hide Liq. Warn (budget > ${filters.liqWarnPct}% hourly flow).`,
             });
           }
 
@@ -324,7 +324,13 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
                   </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <HelpTooltip tooltipKey="col_liquidity" placement="bottom">
+                  <HelpTooltip
+                    entry={{
+                      title: 'Bottleneck Liquidity (Ex/h)',
+                      description: `Lowest estimated hourly volume (Ex/h) across all hops in the chain. Warns when budget exceeds ${filters.liqWarnPct}% of hourly flow.`,
+                    }}
+                    placement="bottom"
+                  >
                     <button
                       type="button"
                       onClick={() => onChangeSort('bottleneckVolumeEx')}
@@ -371,23 +377,57 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
       <FloatingTooltip
         anchorRect={liqTip?.rect ?? null}
         placement="left"
-        maxWidth={260}
+        maxWidth={320}
       >
-        {liqTip && (
-          <div className="space-y-1">
-            <div className="text-[11px] font-semibold text-[#f87171]">
-              Liquidity Slippage Risk
-            </div>
-            <p className="text-[11px] text-[#cbd5e1] leading-relaxed">
-              Budget exceeds 20% of hourly volume on tightest step.
-            </p>
-            <div className="pt-1 border-t border-[#232836] text-[10px] num text-[#94a3b8]">
-              Budget: {formatInt(liqTip.loop.budgetInEx)} Ex · 20% cap:{' '}
-              {formatInt(liqTip.loop.bottleneckVolumeEx * 0.2)} Ex (vol{' '}
-              {formatInt(liqTip.loop.bottleneckVolumeEx)} Ex/h)
-            </div>
-          </div>
-        )}
+        {liqTip &&
+          (() => {
+            const bottleneckStep =
+              liqTip.loop.steps[liqTip.loop.bottleneckStepIndex] ??
+              liqTip.loop.steps[0];
+            const shareRounded = Math.round(liqTip.loop.budgetVolSharePct);
+            return (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#f87171]">
+                  Liquidity Slippage Risk
+                </div>
+                <p className="text-[11px] text-[#cbd5e1] leading-snug">
+                  Your budget ({formatInt(liqTip.loop.budgetInEx)} Ex) is{' '}
+                  <span className="num font-semibold text-[#f87171]">
+                    {shareRounded}%
+                  </span>{' '}
+                  of this loop’s weakest hourly volume (
+                  {formatInt(liqTip.loop.bottleneckVolumeEx)} Ex/h) — above your{' '}
+                  <span className="num font-semibold text-[#f3d18d]">
+                    {filters.liqWarnPct}%
+                  </span>{' '}
+                  limit.
+                </p>
+                <div className="rounded-r border-l-2 border-[#f87171]/70 bg-[#0a0c11] px-2 py-1.5 space-y-0.5 text-[10.5px]">
+                  <div className="text-[#cbd5e1]">
+                    Safe single-batch budget at{' '}
+                    <span className="num">{filters.liqWarnPct}%</span>: up to{' '}
+                    <span className="num font-semibold text-[#4ade80]">
+                      {formatInt(liqTip.loop.safeBudgetCapEx)} Ex
+                    </span>
+                  </div>
+                  {bottleneckStep && (
+                    <div className="text-[#94a3b8]">
+                      Bottleneck step:{' '}
+                      <span className="text-[#e5e7eb] font-medium">
+                        {bottleneckStep.fromItem.name} →{' '}
+                        {bottleneckStep.toItem.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <p className="text-[10px] text-[#94a3b8] leading-snug">
+                  Buying all at once may move the price against you. Split into
+                  smaller orders or raise &quot;Liq. Warn %&quot; in Quick
+                  Filters.
+                </p>
+              </div>
+            );
+          })()}
       </FloatingTooltip>
 
       {/* Normalized Exalted Equivalent Tooltip for Non-Exalted Metrics */}

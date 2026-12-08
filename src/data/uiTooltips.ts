@@ -1,6 +1,13 @@
+export interface UiTooltipExample {
+  heading: string;
+  body: string;
+  tip?: string;
+}
+
 export interface UiTooltipEntry {
   title: string;
   description: string;
+  example?: UiTooltipExample;
   defaultValue?: string;
 }
 
@@ -55,7 +62,7 @@ export const UI_TOOLTIPS = {
   top_trade_sync: {
     title: 'Bulk Trade Sync (Tampermonkey Bridge)',
     description:
-      'Scans live PoE 2 Bulk Item Exchange listings through your browser session and merges 0-Gold TRADE edges into the arbitrage graph.',
+      'Scans live PoE 2 Bulk Item Exchange listings through your browser session and merges 0-Gold TRADE pairs into the arbitrage graph.',
     defaultValue: 'ALVA only until synced',
   },
 
@@ -199,7 +206,7 @@ export const UI_TOOLTIPS = {
   flt_reset: {
     title: 'Reset Quick Filters',
     description:
-      'Restores Max Steps, Budget, Strategy, Sort Order, Min Liq., Max Gold, and Item Categories to recommended defaults.',
+      'Restores Max Steps, Budget, Strategy, Sort Order, Min Liq., Max Gold, Liq. Warn %, and Item Categories to recommended defaults.',
   },
   flt_league: {
     title: 'Active PoE 2 League',
@@ -236,6 +243,17 @@ export const UI_TOOLTIPS = {
       'Hides loops whose total Alva Gold cost exceeds this cap. Leave blank for no upper Gold limit.',
     defaultValue: 'Any (blank)',
   },
+  flt_liq_warn_pct: {
+    title: 'Liquidity Slippage Limit (% of 1h Vol)',
+    description:
+      'Flags loops where your budget takes up too large a share of the market’s hourly trading volume — buying that much at once can push the price against you before you finish the chain.',
+    example: {
+      heading: 'Example (set to 20%):',
+      body: 'If a step trades 1,000 Ex/h, budgets up to 200 Ex are safe. A 500 Ex budget (50% of hourly volume) triggers the warning.',
+      tip: 'Tip: Raise to 50%–100% on slower leagues (e.g. Standard) or if you plan to split trades into smaller batches.',
+    },
+    defaultValue: '20%',
+  },
   flt_profitable_only: {
     title: 'Profitable Only',
     description:
@@ -245,7 +263,7 @@ export const UI_TOOLTIPS = {
   flt_hide_liq_warn: {
     title: 'Hide Liquidity Warnings',
     description:
-      'Hides loops where your budget exceeds 20% of the tightest step’s hourly volume (high slippage risk).',
+      'Hides loops where your budget exceeds your configured Liq. Warn % of the tightest step’s hourly volume (high slippage risk).',
     defaultValue: 'OFF',
   },
   flt_categories: {
@@ -321,7 +339,7 @@ export const UI_TOOLTIPS = {
   flt_market_trade_badge: {
     title: 'Live ALVA + TRADE Hybrid Graph',
     description:
-      'Live conventional Bulk Trade edges are merged alongside Alva Currency Exchange edges. TRADE hops cost 0 Gold and unlock real cross-market arbitrage.',
+      'Live conventional Bulk Trade pairs are merged alongside Alva Currency Exchange pairs. TRADE hops cost 0 Gold and unlock real cross-market arbitrage.',
     defaultValue: 'ALVA only until Trade Sync runs',
   },
   sync_scan_scope: {

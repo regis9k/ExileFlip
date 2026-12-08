@@ -17,6 +17,7 @@ test('URL hash encodes and decodes RadarFilters accurately', () => {
     marketStrategy: 'ALVA_ONLY' as const,
     minHourlyVolumeEx: 250,
     maxGold: 15000,
+    liqWarnPct: 75,
     selectedBaseCurrencies: ['exalted', 'divine', 'chaos'],
     routeSearch: 'breach',
   };
@@ -31,6 +32,7 @@ test('URL hash encodes and decodes RadarFilters accurately', () => {
   assert.equal(decoded.marketStrategy, 'ALVA_ONLY');
   assert.equal(decoded.minHourlyVolumeEx, 250);
   assert.equal(decoded.maxGold, 15000);
+  assert.equal(decoded.liqWarnPct, 75);
   assert.deepEqual(decoded.selectedBaseCurrencies, ['exalted', 'divine', 'chaos']);
   assert.equal(decoded.routeSearch, 'breach');
 });
@@ -49,6 +51,14 @@ test('corrupted hash payloads and invalid JSON imports fail safely without throw
   assert.equal(sanitized.budgetEx, 300);
   assert.equal(sanitized.maxSteps, 3);
   assert.equal(sanitized.minHourlyVolumeEx, 100);
+  // Legacy presets missing liqWarnPct default cleanly to 20
+  assert.equal(sanitized.liqWarnPct, 20);
+
+  // Out-of-bounds liqWarnPct values are clamped to 1..1000
+  assert.equal(sanitizeFilters({ liqWarnPct: 0 }).liqWarnPct, 1);
+  assert.equal(sanitizeFilters({ liqWarnPct: -10 }).liqWarnPct, 1);
+  assert.equal(sanitizeFilters({ liqWarnPct: 5000 }).liqWarnPct, 1000);
+  assert.equal(sanitizeFilters({ liqWarnPct: 100 }).liqWarnPct, 100);
 });
 
 test('importRawSnapshotJson normalizes valid /api/prices payloads and rejects invalid JSON', () => {

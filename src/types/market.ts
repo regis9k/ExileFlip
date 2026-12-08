@@ -216,6 +216,9 @@ export interface LoopSimulationResult {
   profitPer1kGold: number | null;
   profitPer1kGoldEx: number | null;
   bottleneckVolumeEx: number;
+  bottleneckStepIndex: number;
+  safeBudgetCapEx: number;
+  budgetVolSharePct: number;
   liquidityWarning: boolean;
   executable: boolean;
   tradeStepCount: number;
@@ -232,6 +235,7 @@ export interface RadarFilters {
   sortField: SortField;
   sortDirection: SortDirection;
   minHourlyVolumeEx: number;
+  liqWarnPct: number;
   maxGold: number | null;
   profitableOnly: boolean;
   hideLiquidityWarnings: boolean;

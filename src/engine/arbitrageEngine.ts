@@ -48,12 +48,22 @@ export function getLoopKey(edges: MarketEdge[]): string {
   return edges.map((e) => e.id).join('>');
 }
 
+export const DEFAULT_LIQ_WARN_PCT = 20;
+
+export function clampLiqWarnPct(val: unknown): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) {
+    return DEFAULT_LIQ_WARN_PCT;
+  }
+  return Math.max(1, Math.min(1000, Math.round(val)));
+}
+
 export interface SimulateLoopParams {
   edges: MarketEdge[];
   itemMap: Map<string, Item>;
   budgetUnits: number;
   customGoldFees?: Record<string, number>;
   overrides?: LoopOverrides;
+  liqWarnPct?: number;
 }
 
 export function simulateLoop({
@@ -62,6 +72,7 @@ export function simulateLoop({
   budgetUnits,
   customGoldFees,
   overrides,
+  liqWarnPct = DEFAULT_LIQ_WARN_PCT,
 }: SimulateLoopParams): LoopSimulationResult {
   const startItem = itemMap.get(edges[0].from)!;
   const safeBudget =
@@ -73,6 +84,7 @@ export function simulateLoop({
   let tradeStepCount = 0;
   let rawMultiplier = 1;
   let bottleneckVolumeEx = Number.POSITIVE_INFINITY;
+  let bottleneckStepIndex = 0;
 
   const steps: SimulatedStep[] = [];
   const stashDust: Array<{ item: Item; amount: number; stepIndex: number }> = [];
@@ -121,6 +133,7 @@ export function simulateLoop({
 
     if (edge.hourlyVolumeEx < bottleneckVolumeEx) {
       bottleneckVolumeEx = edge.hourlyVolumeEx;
+      bottleneckStepIndex = i;
     }
 
     const rateValid =
@@ -203,7 +216,12 @@ export function simulateLoop({
 
   const safeBottleneck = Number.isFinite(bottleneckVolumeEx) ? bottleneckVolumeEx : 0;
   const budgetInEx = safeBudget * startItem.refPriceEx;
-  const liquidityWarning = budgetInEx > safeBottleneck * 0.2;
+  const safeLiqPct = clampLiqWarnPct(liqWarnPct);
+  const thresholdRatio = safeLiqPct / 100;
+  const safeBudgetCapEx = Math.floor(safeBottleneck * thresholdRatio);
+  const budgetVolSharePct =
+    safeBottleneck > 0 ? (budgetInEx / safeBottleneck) * 100 : 9999;
+  const liquidityWarning = budgetInEx > safeBottleneck * thresholdRatio;
 
   return {
     loopKey: getLoopKey(edges),
@@ -222,6 +240,9 @@ export function simulateLoop({
     profitPer1kGold,
     profitPer1kGoldEx,
     bottleneckVolumeEx: safeBottleneck,
+    bottleneckStepIndex,
+    safeBudgetCapEx,
+    budgetVolSharePct,
     liquidityWarning,
     executable: allExecutable,
     tradeStepCount,
@@ -465,6 +486,7 @@ export function scanArbitrageLoops(
                 budgetUnits: effectiveBudget,
                 customGoldFees,
                 overrides: loopOverride,
+                liqWarnPct: filters.liqWarnPct,
               });
 
               let keep = true;

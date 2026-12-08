@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMockSnapshot } from '../data/mockMarketData';
 import {
   buildGraphIndex,
+  clampLiqWarnPct,
   pruneMatchingOverrides,
   scanArbitrageLoops,
   simulateLoop,
@@ -18,6 +19,7 @@ const DEFAULT_FILTERS: RadarFilters = {
   sortDirection: 'desc',
   minHourlyVolumeEx: 100,
   maxGold: null,
+  liqWarnPct: 20,
   profitableOnly: true,
   hideLiquidityWarnings: false,
   enabledCategories: {
@@ -334,5 +336,63 @@ test('empty-state diagnostics report blocked Divine budget, hiddenByMinLiqCount,
   assert.equal(minLiqBlocked.loops.length, 0);
   assert.ok((minLiqBlocked.diagnostics.hiddenByMinLiqCount ?? 0) > 0);
 });
+
+test('configurable liqWarnPct computes safeBudgetCapEx, budgetVolSharePct, bottleneckStepIndex, and toggles liquidityWarning', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // Pick a 2-step loop where we construct explicit volumes: step 0 = 4000 Ex/h, step 1 = 1000 Ex/h
+  const baseE1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
+  )!;
+  const baseE2 = snapshot.edges.find(
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+  )!;
+
+  const e1 = { ...baseE1, hourlyVolumeEx: 4000 };
+  const e2 = { ...baseE2, hourlyVolumeEx: 1000 };
+
+  // At budget = 500 Ex & liqWarnPct = 20%: safe cap = 200 Ex, share = 50%, warning = true, bottleneck = step 1
+  const sim20 = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 500,
+    liqWarnPct: 20,
+  });
+  assert.equal(sim20.bottleneckVolumeEx, 1000);
+  assert.equal(sim20.bottleneckStepIndex, 1);
+  assert.equal(sim20.safeBudgetCapEx, 200);
+  assert.equal(Math.round(sim20.budgetVolSharePct), 50);
+  assert.equal(sim20.liquidityWarning, true);
+
+  // At liqWarnPct = 50%: safe cap = 500 Ex, 500 > 500 is false -> warning clears!
+  const sim50 = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 500,
+    liqWarnPct: 50,
+  });
+  assert.equal(sim50.safeBudgetCapEx, 500);
+  assert.equal(sim50.liquidityWarning, false);
+
+  // At liqWarnPct = 100%: safe cap = 1000 Ex -> warning false
+  const sim100 = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 500,
+    liqWarnPct: 100,
+  });
+  assert.equal(sim100.safeBudgetCapEx, 1000);
+  assert.equal(sim100.liquidityWarning, false);
+
+  // Clamping edge cases (1..1000, default 20)
+  assert.equal(clampLiqWarnPct(0), 1);
+  assert.equal(clampLiqWarnPct(-25), 1);
+  assert.equal(clampLiqWarnPct(2500), 1000);
+  assert.equal(clampLiqWarnPct(Number.NaN), 20);
+  assert.equal(clampLiqWarnPct(undefined), 20);
+  assert.equal(clampLiqWarnPct(75.4), 75);
+});
+
 
 

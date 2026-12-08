@@ -106,11 +106,27 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
               </li>
               <li>
                 <strong className="text-[#f87171]">Liquidity Warning</strong>{' '}
-                triggers whenever your loop budget (in Ex equiv.) exceeds{' '}
-                <span className="num">20%</span> of hourly volume on the tightest
-                step, protecting against thin-market phantom traps.
+                triggers whenever your loop budget (in Ex equiv.) exceeds your
+                configured{' '}
+                <strong className="text-[#e5e7eb]">Liq. Warn (% of 1h Vol)</strong>{' '}
+                limit (default <span className="num">20%</span>) on the tightest
+                step, protecting against thin-market slippage traps.
               </li>
             </ul>
+            <div className="rounded-r border-l-2 border-[#d99a38]/75 bg-[#0b0d11] px-3 py-2 text-[11px] text-[#cbd5e1] space-y-1">
+              <div className="font-semibold text-[#e8b04b]">
+                Example (at default 20%):
+              </div>
+              <p className="leading-snug">
+                If a step trades <span className="num text-[#e5e7eb]">1,000 Ex/h</span>,
+                budgets up to <span className="num text-[#4ade80]">200 Ex</span> are
+                safe. A <span className="num text-[#f87171]">500 Ex</span> budget (
+                <span className="num">50%</span> of hourly volume) triggers the warning.
+                Raise the limit to <span className="num">50%–100%</span> on slower
+                leagues (e.g. Standard) or if you plan to split trades into smaller
+                batches.
+              </p>
+            </div>
           </section>
         </div>
       </div>
