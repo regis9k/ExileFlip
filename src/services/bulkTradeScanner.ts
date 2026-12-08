@@ -5,6 +5,7 @@ import type {
   MarketEdge,
   MarketSnapshot,
 } from '../types/market';
+import { getCachedStaticTags, STATIC_TAGS_TTL_MS } from './cacheDb';
 import {
   queryExchangeViaBridge,
   syncStaticTagsViaBridge,
@@ -12,7 +13,7 @@ import {
   type BridgeExchangeResponse,
 } from './tradeBridgeService';
 
-export type TradeScanScope = 'TOP_12' | 'TOP_20' | 'CUSTOM_CATEGORIES';
+export type TradeScanScope = 'FAST_SAFE' | 'STANDARD' | 'DEEP_ACTIVE';
 export type TradeScanDirection = 'BUY_ONLY' | 'BOTH';
 export type TradeHubChoice = 'EX_DIV' | 'EX_ONLY' | 'DIV_ONLY';
 
@@ -25,7 +26,7 @@ export interface BulkTradeScanConfig {
 }
 
 export const DEFAULT_BULK_TRADE_SCAN_CONFIG: BulkTradeScanConfig = {
-  scope: 'TOP_12',
+  scope: 'FAST_SAFE',
   direction: 'BUY_ONLY',
   hubs: 'EX_DIV',
   skipTopOffers: 3,
@@ -66,7 +67,7 @@ export interface ScanLogEntry {
   httpStatus?: number;
   offersFound: number;
   ratioText?: string;
-  minBulkStock?: number;
+  minBulkStock: number;
   reason?: string;
 }
 
@@ -76,6 +77,7 @@ export interface BulkTradeScanProgress {
   totalPairs: number;
   currentPairLabel: string;
   cooldownSeconds: number;
+  cooldownWindowSeconds: number | null;
   rateLimitText: string | null;
   offersFoundTotal: number;
   edgesAddedCount: number;
@@ -101,7 +103,195 @@ export interface OfferTrimResult {
   skipReason?: string;
 }
 
-export const BASELINE_DELAY_MS = 1600;
+export const BASELINE_DELAY_MS = 1700;
+const WINDOW_PAD_MS = 2000;
+const WINDOW_EXPIRE_PAD_MS = 2500;
+
+export const DEFAULT_FALLBACK_RATE_RULES: RateLimitRuleState[] = [
+  {
+    scope: 'ip',
+    currentHits: 0,
+    maxHits: 15,
+    periodSeconds: 90,
+    penaltySeconds: 120,
+    activePenaltySeconds: 0,
+  },
+];
+
+// Module-level sliding-window pacer state persisted across consecutive scans
+let pacerRequestTimestamps: number[] = [];
+let pacerObservedRules: RateLimitRuleState[] = [...DEFAULT_FALLBACK_RATE_RULES];
+let pacerLastServerStateAtMs = 0;
+
+export function resetRateLimitPacerState(): void {
+  pacerRequestTimestamps = [];
+  pacerObservedRules = [...DEFAULT_FALLBACK_RATE_RULES];
+  pacerLastServerStateAtMs = 0;
+}
+
+export function getPacerRequestTimestamps(): number[] {
+  return [...pacerRequestTimestamps];
+}
+
+export function recordPacerRequest(nowMs = Date.now()): void {
+  pacerRequestTimestamps.push(nowMs);
+  // Retain up to 10 minutes of history to support long 300s/600s buckets cleanly
+  const cutoff = nowMs - 10 * 60 * 1000;
+  if (pacerRequestTimestamps.length > 0 && pacerRequestTimestamps[0] < cutoff) {
+    pacerRequestTimestamps = pacerRequestTimestamps.filter((ts) => ts >= cutoff);
+  }
+}
+
+export function updatePacerServerRules(
+  rateInfo: RateLimitInfo,
+  nowMs = Date.now()
+): void {
+  if (rateInfo.rules.length > 0) {
+    pacerObservedRules = rateInfo.rules;
+    pacerLastServerStateAtMs = nowMs;
+  }
+}
+
+export interface PacerWaitDecision {
+  waitMs: number;
+  reason: 'none' | 'spacing' | 'window' | 'penalty';
+  windowSeconds: number | null;
+}
+
+/**
+ * Pure sliding-window rate-limit pacer evaluation.
+ * Enforces:
+ * 1. Minimum spacing (`spacingMs`, default 1,700ms) since the previous request.
+ * 2. Strict 1-request safety buffer (`safeCap = max(1, maxHits - 1)`) across ALL active rules,
+ *    counting both local timestamps within `periodSec * 1000 + 2000`ms AND elapsed-adjusted
+ *    server-reported `currentHits`.
+ */
+export function evaluateSlidingWindowWait(params: {
+  nowMs: number;
+  requestTimestamps: number[];
+  rules: RateLimitRuleState[];
+  lastServerStateAtMs: number;
+  spacingMs?: number;
+}): PacerWaitDecision {
+  const {
+    nowMs,
+    requestTimestamps,
+    rules,
+    lastServerStateAtMs,
+    spacingMs = BASELINE_DELAY_MS,
+  } = params;
+
+  const activeRules =
+    rules.length > 0 ? rules : DEFAULT_FALLBACK_RATE_RULES;
+
+  let maxWaitMs = 0;
+  let reason: PacerWaitDecision['reason'] = 'none';
+  let windowSeconds: number | null = null;
+
+  // 1. Minimum spacing between consecutive requests
+  if (spacingMs > 0 && requestTimestamps.length > 0) {
+    const lastTs = requestTimestamps[requestTimestamps.length - 1];
+    const spacingWait = lastTs + spacingMs - nowMs;
+    if (spacingWait > maxWaitMs) {
+      maxWaitMs = spacingWait;
+      reason = 'spacing';
+      windowSeconds = null;
+    }
+  }
+
+  // 2. Sliding-window evaluation across every parsed IP & Account rule
+  for (const rule of activeRules) {
+    const periodMs = Math.max(1, rule.periodSeconds) * 1000;
+    const safeCap = Math.max(1, rule.maxHits - 1);
+
+    // Respect any active server-reported penalty countdown
+    if (rule.activePenaltySeconds > 0 && lastServerStateAtMs > 0) {
+      const penaltyUntil =
+        lastServerStateAtMs + rule.activePenaltySeconds * 1000 + 1000;
+      const penaltyWait = penaltyUntil - nowMs;
+      if (penaltyWait > maxWaitMs) {
+        maxWaitMs = penaltyWait;
+        reason = 'penalty';
+        windowSeconds = rule.periodSeconds;
+      }
+    }
+
+    const windowStart = nowMs - (periodMs + WINDOW_PAD_MS);
+    const recentInWindow = requestTimestamps.filter((ts) => ts >= windowStart);
+    const localHits = recentInWindow.length;
+
+    // Combine server-reported hits (if still inside this rule's window) with local hits made since
+    let serverAdjustedHits = 0;
+    const serverStateFresh =
+      lastServerStateAtMs > 0 &&
+      nowMs - lastServerStateAtMs < periodMs + WINDOW_PAD_MS;
+    if (serverStateFresh && rule.currentHits > 0) {
+      const hitsAfterServerState = recentInWindow.filter(
+        (ts) => ts > lastServerStateAtMs
+      ).length;
+      serverAdjustedHits = rule.currentHits + hitsAfterServerState;
+    }
+
+    const effectiveHits = Math.max(localHits, serverAdjustedHits);
+
+    if (effectiveHits >= safeCap) {
+      let ruleWaitMs: number;
+      if (recentInWindow.length > 0) {
+        // Wait until enough oldest requests in this window expire to drop below safeCap
+        const excess = Math.max(0, effectiveHits - safeCap);
+        const pivotIdx = Math.min(excess, recentInWindow.length - 1);
+        const oldestRelevantTs = recentInWindow[pivotIdx];
+        ruleWaitMs = oldestRelevantTs + periodMs + WINDOW_EXPIRE_PAD_MS - nowMs;
+      } else if (lastServerStateAtMs > 0) {
+        ruleWaitMs =
+          lastServerStateAtMs + periodMs + WINDOW_PAD_MS - nowMs;
+      } else {
+        ruleWaitMs = periodMs + WINDOW_PAD_MS;
+      }
+
+      if (ruleWaitMs > maxWaitMs) {
+        maxWaitMs = ruleWaitMs;
+        reason = 'window';
+        windowSeconds = rule.periodSeconds;
+      }
+    }
+  }
+
+  return {
+    waitMs: Math.max(0, Math.ceil(maxWaitMs)),
+    reason,
+    windowSeconds,
+  };
+}
+
+/**
+ * Estimates total wall-clock scan seconds including 1.7s baseline pacing and any
+ * required 90s sliding-window cooldowns (14 requests per 90s safe cap).
+ */
+export function estimateScanDurationSeconds(
+  pairCount: number,
+  maxHitsPerWindow = 15,
+  windowSeconds = 90,
+  spacingMs = BASELINE_DELAY_MS
+): number {
+  if (pairCount <= 0) return 0;
+  const safeCap = Math.max(1, maxHitsPerWindow - 1);
+  const spacingSec = spacingMs / 1000;
+  const fullWindows = Math.floor((pairCount - 1) / safeCap);
+  const remainder = pairCount - fullWindows * safeCap;
+  if (fullWindows === 0) {
+    return Math.max(2, Math.round(pairCount * spacingSec));
+  }
+  const perWindowSpan = Math.max(windowSeconds + 3, safeCap * spacingSec);
+  return Math.round(fullWindows * perWindowSpan + remainder * spacingSec);
+}
+
+export function formatDurationEstimate(seconds: number): string {
+  if (seconds < 60) return `~${Math.max(1, Math.round(seconds))}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = Math.round(seconds % 60);
+  return rem > 0 ? `~${mins}m ${rem}s` : `~${mins}m`;
+}
 
 function gcd(a: number, b: number): number {
   let x = Math.abs(Math.round(a));
@@ -238,8 +428,7 @@ function parseRulePairs(
 }
 
 /**
- * Parses GGG `X-Rate-Limit-Ip*`, `X-Rate-Limit-Account*`, and `Retry-After` headers
- * and calculates conservative cooldown seconds whenever any bucket approaches saturation.
+ * Parses GGG `X-Rate-Limit-Ip*`, `X-Rate-Limit-Account*`, and `Retry-After` headers.
  */
 export function parseRateLimitHeaders(responseHeaders: string): RateLimitInfo {
   const ipRules = parseRulePairs(
@@ -267,13 +456,11 @@ export function parseRateLimitHeaders(responseHeaders: string): RateLimitInfo {
         recommendedCooldownSeconds,
         Math.ceil(r.activePenaltySeconds) + 1
       );
-    } else if (r.currentHits >= r.maxHits - 1) {
-      // Wait a safe slice of the window (capped sensibly so short 10s buckets clear cleanly)
-      const waitSec =
-        r.periodSeconds <= 15
-          ? Math.max(3, Math.ceil(r.periodSeconds * 0.6))
-          : Math.max(4, Math.min(12, Math.ceil(r.periodSeconds / r.maxHits) + 2));
-      recommendedCooldownSeconds = Math.max(recommendedCooldownSeconds, waitSec);
+    } else if (r.currentHits >= Math.max(1, r.maxHits - 1)) {
+      recommendedCooldownSeconds = Math.max(
+        recommendedCooldownSeconds,
+        r.periodSeconds + 2
+      );
     }
   }
 
@@ -294,29 +481,41 @@ export function parseRateLimitHeaders(responseHeaders: string): RateLimitInfo {
 }
 
 /**
- * Computes a realistic minimum bulk stock filter for GGG bulk exchange queries
- * based on the user's budget and item reference price.
+ * Computes a conservative minimum bulk stock filter for GGG bulk exchange queries
+ * so thinner leagues like Standard still return plenty of real listings:
+ * - Always `1` for items worth `>= 100 Ex` (Divine, high Omens, Perfect Jeweller's Orb).
+ * - Targets ~15% of the user's budget in that item (`floor(budgetEx * 0.15 / refPriceEx)`),
+ *   clamped to `[1, 10]` for high/mid-value items (`refPriceEx >= 15`) and `[1, 40]` for cheap stackables (`refPriceEx < 15`).
  */
 export function computeDynamicMinStock(item: Item, budgetEx: number): number {
   const safeBudget = Number.isFinite(budgetEx) && budgetEx > 0 ? budgetEx : 300;
   const ref = Number.isFinite(item.refPriceEx) && item.refPriceEx > 0 ? item.refPriceEx : 1;
 
-  // Expensive items (Divine, expensive Omens/Fragments): require at least 1 unit (or 2 for huge budgets)
-  if (ref >= 40) {
-    const affordable = Math.floor((safeBudget * 0.4) / ref);
-    return Math.max(1, Math.min(5, affordable || 1));
+  if (ref >= 100) {
+    return 1;
   }
 
-  // Target ~30% of budget in units, clamped to realistic PoE 2 bulk listing sizes
-  const targetUnits = Math.floor((safeBudget * 0.3) / ref);
-  if (ref <= 1.5) {
-    return Math.max(5, Math.min(100, targetUnits));
+  const targetUnits = Math.floor((safeBudget * 0.15) / ref);
+  if (ref >= 15) {
+    return Math.max(1, Math.min(10, targetUnits));
   }
-  return Math.max(2, Math.min(40, targetUnits));
+  return Math.max(1, Math.min(40, targetUnits));
+}
+
+export function getScopeMaxQueries(scope: TradeScanScope): number {
+  switch (scope) {
+    case 'FAST_SAFE':
+      return 12;
+    case 'STANDARD':
+      return 24;
+    case 'DEEP_ACTIVE':
+      return 36;
+  }
 }
 
 /**
- * Selects high-value liquid pairs to scan so queries stay fast and rate-limit respectful.
+ * Selects high-value liquid pairs to scan, capped strictly to the chosen Scan Scope budget
+ * (`Fast Safe`: 12, `Standard`: 24, `Deep / Active`: 36).
  */
 export function selectScanPairs(
   snapshot: MarketSnapshot,
@@ -324,6 +523,7 @@ export function selectScanPairs(
   enabledCategories: Record<ItemCategory, boolean>,
   budgetEx: number
 ): ScanPairTask[] {
+  const maxQueries = getScopeMaxQueries(config.scope);
   const itemMap = new Map<string, Item>();
   for (const item of snapshot.items) {
     itemMap.set(item.id, item);
@@ -370,7 +570,7 @@ export function selectScanPairs(
   const candidates = snapshot.items
     .filter((item) => {
       if (hubIds.has(item.id)) return false;
-      if (config.scope === 'CUSTOM_CATEGORIES' && !enabledCategories[item.category]) {
+      if (config.scope === 'DEEP_ACTIVE' && !enabledCategories[item.category]) {
         return false;
       }
       return item.refPriceEx > 0;
@@ -381,14 +581,11 @@ export function selectScanPairs(
       return b.refPriceEx - a.refPriceEx;
     });
 
-  const maxTargetItems =
-    config.scope === 'TOP_12' ? 12 : config.scope === 'TOP_20' ? 20 : 18;
-  const chosenTargets = candidates.slice(0, maxTargetItems);
-
   const tasks: ScanPairTask[] = [];
   const seenPairs = new Set<string>();
 
   const addDirectedTask = (fromItem: Item, toItem: Item) => {
+    if (tasks.length >= maxQueries) return;
     if (fromItem.id === toItem.id) return;
     const key = `${fromItem.id}->${toItem.id}`;
     if (seenPairs.has(key)) return;
@@ -427,14 +624,15 @@ export function selectScanPairs(
     if (config.direction === 'BOTH') addDirectedTask(chaos, divine);
   }
 
-  // Add chosen targets against selected hubs
-  for (const target of chosenTargets) {
+  // Add top liquid targets against selected hubs up to maxQueries cap
+  for (const target of candidates) {
+    if (tasks.length >= maxQueries) break;
     for (const hub of hubItems) {
-      // Avoid scanning super-cheap items against Divine when 1 Div buys > 250 units (rarely listed cleanly on Trade)
+      if (tasks.length >= maxQueries) break;
+      // Avoid scanning super-cheap items against Divine when 1 Div buys > 250 units
       if (hub.id === 'divine' && target.refPriceEx < hub.refPriceEx / 250 && target.id !== 'chaos') {
         continue;
       }
-      // Buy on Trade (Hub -> Item, 0 Gold entry)
       addDirectedTask(hub, target);
       if (config.direction === 'BOTH') {
         addDirectedTask(target, hub);
@@ -568,7 +766,6 @@ export function parseExchangeOffersAndTrim(params: {
     const medianIdx = Math.floor(windowSlice.length / 2);
     chosen = windowSlice[medianIdx];
   } else {
-    // < skipTop + 1 and >= 2: use the last (most conservative) valid offer
     chosen = candidates[candidates.length - 1];
   }
 
@@ -709,8 +906,9 @@ export interface BulkTradeScanResult {
 }
 
 /**
- * Orchestrates a rate-limit safe Bulk Trade scan over the Tampermonkey bridge,
- * emitting live progress updates, cooldown countdowns, and incremental edges.
+ * Orchestrates a strictly sliding-window rate-limit-safe Bulk Trade scan over the
+ * Tampermonkey bridge, persisting timestamps across consecutive scans so HTTP 429s
+ * never occur on GGG's `15/90s` IP/Account windows.
  */
 export async function runBulkTradeScan(
   options: RunBulkTradeScanOptions
@@ -733,8 +931,9 @@ export async function runBulkTradeScan(
     running: true,
     completedPairs: 0,
     totalPairs: 0,
-    currentPairLabel: 'Syncing official GGG static trade tags…',
+    currentPairLabel: 'Checking GGG static trade tags…',
     cooldownSeconds: 0,
+    cooldownWindowSeconds: null,
     rateLimitText: null,
     offersFoundTotal: 0,
     edgesAddedCount: 0,
@@ -746,10 +945,72 @@ export async function runBulkTradeScan(
   };
 
   const emit = () => onProgress({ ...progress, logs: [...progress.logs] });
+
+  const waitForPacerSlot = async (): Promise<boolean> => {
+    while (!signal.aborted) {
+      const decision = evaluateSlidingWindowWait({
+        nowMs: Date.now(),
+        requestTimestamps: pacerRequestTimestamps,
+        rules: pacerObservedRules,
+        lastServerStateAtMs: pacerLastServerStateAtMs,
+        spacingMs: baselineDelayMs,
+      });
+
+      if (decision.waitMs <= 0) {
+        if (progress.cooldownSeconds > 0 || progress.cooldownWindowSeconds !== null) {
+          progress.cooldownSeconds = 0;
+          progress.cooldownWindowSeconds = null;
+          emit();
+        }
+        return true;
+      }
+
+      if (decision.reason === 'spacing' && decision.waitMs <= baselineDelayMs + 250) {
+        const ok = await sleepAbortable(decision.waitMs, signal);
+        if (!ok) return false;
+        continue;
+      }
+
+      // Live 1-second countdown for sliding-window / penalty waits
+      const totalSecs = Math.max(1, Math.ceil(decision.waitMs / 1000));
+      progress.cooldownWindowSeconds = decision.windowSeconds ?? 90;
+      for (let sec = totalSecs; sec > 0; sec--) {
+        if (signal.aborted) return false;
+        progress.cooldownSeconds = sec;
+        emit();
+        const ok = await sleepAbortable(1000, signal);
+        if (!ok) return false;
+      }
+      progress.cooldownSeconds = 0;
+      progress.cooldownWindowSeconds = null;
+      emit();
+    }
+    return false;
+  };
+
   emit();
 
-  // Step 1: Ensure GGG static tag map is synced (24h cached in IndexedDB)
+  // Step 1: Ensure GGG static tag map is synced (24h cached in IndexedDB; pace if uncached!)
   if (!skipStaticSync && !signal.aborted) {
+    const cachedTags = await getCachedStaticTags(STATIC_TAGS_TTL_MS);
+    const needsNetworkFetch =
+      !cachedTags || !cachedTags.tags || Object.keys(cachedTags.tags).length === 0;
+
+    if (needsNetworkFetch) {
+      progress.currentPairLabel = 'Syncing official GGG static trade tags…';
+      emit();
+      const slotReady = await waitForPacerSlot();
+      if (!slotReady) {
+        progress.running = false;
+        progress.currentPairLabel = '';
+        progress.stopTone = 'warning';
+        progress.stopReason = 'Scan aborted before querying pairs.';
+        emit();
+        return { edges: [], scannedAt: new Date().toISOString(), progress };
+      }
+      recordPacerRequest(Date.now());
+    }
+
     const tagSync = await syncStaticTagsViaBridge(false);
     if (!tagSync.ok && tagSync.status === 403) {
       progress.running = false;
@@ -790,8 +1051,17 @@ export async function runBulkTradeScan(
     const task = tasks[i];
     const pairLabel = `${task.fromItem.name} → ${task.toItem.name}`;
     progress.currentPairLabel = pairLabel;
-    progress.cooldownSeconds = 0;
     emit();
+
+    // Enforce spacing + sliding-window safety buffer BEFORE sending request
+    const slotReady = await waitForPacerSlot();
+    if (!slotReady || signal.aborted) {
+      progress.stopTone = 'warning';
+      progress.stopReason = `Scan aborted — kept ${collectedEdges.length} TRADE edge${
+        collectedEdges.length === 1 ? '' : 's'
+      } collected so far.`;
+      break;
+    }
 
     const payload: BridgeExchangePayload = {
       query: {
@@ -804,8 +1074,10 @@ export async function runBulkTradeScan(
       engine: 'new',
     };
 
+    recordPacerRequest(Date.now());
     const res = await queryFn(league, payload);
     const rateInfo = parseRateLimitHeaders(res.responseHeaders);
+    updatePacerServerRules(rateInfo, Date.now());
     if (rateInfo.summary) {
       progress.rateLimitText = rateInfo.summary;
     }
@@ -820,6 +1092,7 @@ export async function runBulkTradeScan(
         status: 'error',
         httpStatus: 403,
         offersFound: 0,
+        minBulkStock: task.minStock,
         reason: 'HTTP 403 Cloudflare check required',
       });
       progress.stopTone = 'error';
@@ -833,7 +1106,7 @@ export async function runBulkTradeScan(
       const retryMsg =
         rateInfo.retryAfterSeconds !== null
           ? `Wait ${rateInfo.retryAfterSeconds}s (Retry-After) before scanning again.`
-          : 'Wait 30–60s before scanning again.';
+          : 'Wait 90–120s before scanning again.';
       progress.logs.unshift({
         id: `${i}_${task.haveTag}_${task.wantTag}`,
         pairLabel,
@@ -842,6 +1115,7 @@ export async function runBulkTradeScan(
         status: 'error',
         httpStatus: 429,
         offersFound: 0,
+        minBulkStock: task.minStock,
         reason: `HTTP 429 Rate limited (${retryMsg})`,
       });
       progress.stopTone = 'error';
@@ -860,6 +1134,7 @@ export async function runBulkTradeScan(
         status: 'error',
         httpStatus: res.status,
         offersFound: 0,
+        minBulkStock: task.minStock,
         reason: res.error ?? `HTTP ${res.status || 'network error'}`,
       });
       emit();
@@ -890,7 +1165,7 @@ export async function runBulkTradeScan(
           httpStatus: res.status,
           offersFound: parsed.offersFound,
           ratioText: parsed.ratioText,
-          minBulkStock: parsed.edge.minBulkStock,
+          minBulkStock: task.minStock,
         });
         onEdgesUpdate([...collectedEdges]);
       } else {
@@ -903,31 +1178,17 @@ export async function runBulkTradeScan(
           status: 'skipped',
           httpStatus: res.status,
           offersFound: parsed.offersFound,
+          minBulkStock: task.minStock,
           reason: parsed.skipReason ?? 'Skipped',
         });
       }
       emit();
     }
-
-    // Pace next request safely (if there is a next pair)
-    if (i < tasks.length - 1 && !signal.aborted) {
-      if (rateInfo.recommendedCooldownSeconds > 0) {
-        for (let sec = rateInfo.recommendedCooldownSeconds; sec > 0; sec--) {
-          if (signal.aborted) break;
-          progress.cooldownSeconds = sec;
-          emit();
-          const ok = await sleepAbortable(1000, signal);
-          if (!ok) break;
-        }
-        progress.cooldownSeconds = 0;
-      } else {
-        await sleepAbortable(baselineDelayMs, signal);
-      }
-    }
   }
 
   progress.running = false;
   progress.cooldownSeconds = 0;
+  progress.cooldownWindowSeconds = null;
   progress.currentPairLabel = '';
 
   if (!progress.stopReason) {

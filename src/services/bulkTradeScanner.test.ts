@@ -9,12 +9,17 @@ import {
 import { TAMPERMONKEY_BRIDGE_SCRIPT } from '../data/tampermonkeyBridgeScript';
 import { buildGraphIndex, scanArbitrageLoops } from '../engine/arbitrageEngine';
 import {
+  BASELINE_DELAY_MS,
   computeDynamicMinStock,
   DEFAULT_BULK_TRADE_SCAN_CONFIG,
+  DEFAULT_FALLBACK_RATE_RULES,
+  estimateScanDurationSeconds,
+  evaluateSlidingWindowWait,
   mergeTradeEdgesIntoSnapshot,
   normalizeOfferRatio,
   parseExchangeOffersAndTrim,
   parseRateLimitHeaders,
+  resetRateLimitPacerState,
   runBulkTradeScan,
   selectScanPairs,
   type BulkTradeScanProgress,
@@ -205,36 +210,117 @@ test('normalizeOfferRatio handles both integers and decimals cleanly', () => {
   assert.deepEqual(normalizeOfferRatio(1.5, 1), { give: 3, get: 2 });
 });
 
-test('selectScanPairs respects scope, hubs, direction, and computes sensible dynamic minBulkStock', () => {
+test('selectScanPairs caps Fast Safe (12), Standard (24), Deep Active (36) and computes conservative minStock', () => {
   const snapshot = createMockSnapshot();
   const defaults = createDefaultFilters();
 
-  const buyOnlyTasks = selectScanPairs(
+  const fastTasks = selectScanPairs(
     snapshot,
     DEFAULT_BULK_TRADE_SCAN_CONFIG,
     defaults.enabledCategories,
     300
   );
-  assert.ok(buyOnlyTasks.length > 0);
+  assert.ok(fastTasks.length > 0 && fastTasks.length <= 12);
   assert.ok(
-    buyOnlyTasks.some((t) => t.fromItem.id === 'exalted' && t.toItem.id === 'divine')
+    fastTasks.some((t) => t.fromItem.id === 'exalted' && t.toItem.id === 'divine')
   );
   assert.ok(
-    buyOnlyTasks.some((t) => t.fromItem.id === 'divine' && t.toItem.id === 'exalted')
+    fastTasks.some((t) => t.fromItem.id === 'divine' && t.toItem.id === 'exalted')
   );
 
-  const bothTasks = selectScanPairs(
+  const standardTasks = selectScanPairs(
     snapshot,
-    { ...DEFAULT_BULK_TRADE_SCAN_CONFIG, direction: 'BOTH' },
+    { ...DEFAULT_BULK_TRADE_SCAN_CONFIG, scope: 'STANDARD', direction: 'BOTH' },
     defaults.enabledCategories,
     300
   );
-  assert.ok(bothTasks.length > buyOnlyTasks.length);
+  assert.ok(standardTasks.length > fastTasks.length && standardTasks.length <= 24);
 
+  const deepTasks = selectScanPairs(
+    snapshot,
+    { ...DEFAULT_BULK_TRADE_SCAN_CONFIG, scope: 'DEEP_ACTIVE', direction: 'BOTH' },
+    defaults.enabledCategories,
+    300
+  );
+  assert.ok(deepTasks.length >= standardTasks.length && deepTasks.length <= 36);
+
+  // Conservative minStock checks:
+  // >= 100 Ex always 1 (even at huge budget)
   const divItem = snapshot.items.find((i) => i.id === 'divine')!;
-  const exItem = snapshot.items.find((i) => i.id === 'exalted')!;
   assert.equal(computeDynamicMinStock(divItem, 300), 1);
-  assert.ok(computeDynamicMinStock(exItem, 300) >= 5);
+  assert.equal(computeDynamicMinStock(divItem, 10000), 1);
+
+  // 15 <= ref < 100: floor(budget * 0.15 / ref), clamped [1, 10]
+  const midItem: Item = { ...divItem, id: 'mid', refPriceEx: 20 };
+  assert.equal(computeDynamicMinStock(midItem, 300), 2);
+  assert.equal(computeDynamicMinStock(midItem, 5000), 10);
+
+  // ref < 15: floor(budget * 0.15 / ref), clamped [1, 40]
+  const exItem = snapshot.items.find((i) => i.id === 'exalted')!;
+  assert.equal(computeDynamicMinStock(exItem, 300), 40);
+  const cheap5: Item = { ...exItem, id: 'c5', refPriceEx: 5 };
+  assert.equal(computeDynamicMinStock(cheap5, 300), 9);
+});
+
+test('evaluateSlidingWindowWait enforces 1700ms spacing and 14/15 safety cap on 90s GGG window', () => {
+  const baseNow = 1_700_000_000_000;
+
+  // 1. Spacing check after 1 recent request
+  const spacing = evaluateSlidingWindowWait({
+    nowMs: baseNow + 500,
+    requestTimestamps: [baseNow],
+    rules: DEFAULT_FALLBACK_RATE_RULES,
+    lastServerStateAtMs: 0,
+  });
+  assert.equal(spacing.reason, 'spacing');
+  assert.equal(spacing.waitMs, BASELINE_DELAY_MS - 500);
+
+  // 2. 13 requests within 90s window -> still below safeCap (14), only spacing applies
+  const ts13 = Array.from({ length: 13 }, (_, i) => baseNow + i * 2000);
+  const belowCap = evaluateSlidingWindowWait({
+    nowMs: baseNow + 13 * 2000 + 2000,
+    requestTimestamps: ts13,
+    rules: DEFAULT_FALLBACK_RATE_RULES,
+    lastServerStateAtMs: baseNow + 12 * 2000,
+  });
+  assert.equal(belowCap.waitMs, 0);
+
+  // 3. 14 requests within 90s window -> triggers exact wait until oldestTs + 90s + 2.5s
+  const ts14 = Array.from({ length: 14 }, (_, i) => baseNow + i * 2000);
+  const nowAfter14 = baseNow + 14 * 2000; // 28s elapsed
+  const atCap = evaluateSlidingWindowWait({
+    nowMs: nowAfter14,
+    requestTimestamps: ts14,
+    rules: DEFAULT_FALLBACK_RATE_RULES,
+    lastServerStateAtMs: baseNow + 13 * 2000,
+  });
+  assert.equal(atCap.reason, 'window');
+  assert.equal(atCap.windowSeconds, 90);
+  assert.equal(atCap.waitMs, baseNow + 90_000 + 2500 - nowAfter14); // 64,500ms
+
+  // 4. Server-reported 14/15 hits with no local timestamps still blocks until window clears
+  const serverCap = evaluateSlidingWindowWait({
+    nowMs: baseNow + 10_000,
+    requestTimestamps: [],
+    rules: [
+      {
+        scope: 'ip',
+        currentHits: 14,
+        maxHits: 15,
+        periodSeconds: 90,
+        penaltySeconds: 120,
+        activePenaltySeconds: 0,
+      },
+    ],
+    lastServerStateAtMs: baseNow,
+  });
+  assert.equal(serverCap.reason, 'window');
+  assert.ok(serverCap.waitMs >= 80_000);
+
+  // 5. Duration estimator accounts for 0 cooldown on 12 queries, and 90s windows on 24/36
+  assert.ok(estimateScanDurationSeconds(12) <= 25);
+  assert.ok(estimateScanDurationSeconds(24) >= 105);
+  assert.ok(estimateScanDurationSeconds(36) >= 195);
 });
 
 test('live GGG static tag sync overrides fallback tags for both scanner and trade URLs', () => {
@@ -345,6 +431,7 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
 });
 
 test('runBulkTradeScan stops cleanly on HTTP 403 and preserves collected edges on abort', async () => {
+  resetRateLimitPacerState();
   const snapshot = createMockSnapshot();
   const defaults = createDefaultFilters();
   const controller = new AbortController();
@@ -380,13 +467,18 @@ test('runBulkTradeScan stops cleanly on HTTP 403 and preserves collected edges o
   assert.equal(res403.edges.length, 0);
   assert.ok(lastProgress !== null);
   assert.ok(res403.progress.stopReason?.includes('Cloudflare session expired'));
+  resetRateLimitPacerState();
 });
 
-test('TAMPERMONKEY_BRIDGE_SCRIPT contains required security checks and metadata headers', () => {
+test('TAMPERMONKEY_BRIDGE_SCRIPT v1.0.1 includes MV3 unsafeWindow fix and required security checks', () => {
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('@name        ExileFlip PoE 2 Trade Bridge'));
+  assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('@version     1.0.1'));
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('@connect     www.pathofexile.com'));
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('@grant       GM_xmlhttpRequest'));
+  assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('@grant       unsafeWindow'));
+  assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('typeof unsafeWindow !== \'undefined\' ? unsafeWindow : window'));
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('event.origin !== ORIGIN'));
+  assert.equal(TAMPERMONKEY_BRIDGE_SCRIPT.includes('event.source !== window'), false);
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('FETCH_STATIC_TAGS'));
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('EXCHANGE_QUERY'));
   assert.ok(TAMPERMONKEY_BRIDGE_SCRIPT.includes('anonymous: false'));

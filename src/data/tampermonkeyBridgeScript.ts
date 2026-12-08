@@ -1,10 +1,10 @@
-export const BRIDGE_SCRIPT_VERSION = '1.0.0';
+export const BRIDGE_SCRIPT_VERSION = '1.0.1';
 export const BRIDGE_SCRIPT_FILENAME = 'exileflip-trade-bridge.user.js';
 
 export const TAMPERMONKEY_BRIDGE_SCRIPT = `// ==UserScript==
 // @name        ExileFlip PoE 2 Trade Bridge
 // @namespace   https://exileflip.vercel.app/
-// @version     1.0.0
+// @version     1.0.1
 // @description Connects ExileFlip to official PoE 2 Bulk Item Exchange using your browser session (read-only, rate-limit safe).
 // @match       https://exileflip.vercel.app/*
 // @match       https://*.exileflip.vercel.app/*
@@ -12,6 +12,7 @@ export const TAMPERMONKEY_BRIDGE_SCRIPT = `// ==UserScript==
 // @match       http://127.0.0.1:*/*
 // @connect     www.pathofexile.com
 // @grant       GM_xmlhttpRequest
+// @grant       unsafeWindow
 // @run-at      document-idle
 // ==/UserScript==
 
@@ -19,11 +20,12 @@ export const TAMPERMONKEY_BRIDGE_SCRIPT = `// ==UserScript==
   'use strict';
 
   const CHANNEL = 'EXILEFLIP_BRIDGE';
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const ORIGIN = window.location.origin;
 
   function reply(msg) {
-    window.postMessage(Object.assign({ channel: CHANNEL }, msg), ORIGIN);
+    const target = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    target.postMessage(Object.assign({ channel: CHANNEL }, msg), ORIGIN);
   }
 
   function safeParseResponse(text, status) {
@@ -76,7 +78,7 @@ export const TAMPERMONKEY_BRIDGE_SCRIPT = `// ==UserScript==
   }
 
   window.addEventListener('message', function (event) {
-    if (event.origin !== ORIGIN || event.source !== window) return;
+    if (event.origin !== ORIGIN) return;
     const msg = event.data;
     if (!msg || msg.channel !== CHANNEL) return;
 

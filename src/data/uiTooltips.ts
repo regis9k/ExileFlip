@@ -327,8 +327,8 @@ export const UI_TOOLTIPS = {
   sync_scan_scope: {
     title: 'Bulk Trade Scan Scope',
     description:
-      'Selects how many top liquid items to scan against hub currencies so scans stay fast and respectful of GGG rate limits.',
-    defaultValue: 'Top 12 Liquid (~24 queries)',
+      'Fast Safe fits inside one GGG 15/90s rate-limit window with zero cooldown. Standard and Deep / Active auto-pause between windows.',
+    defaultValue: 'Fast Safe (12 queries · ~22s)',
   },
   sync_direction: {
     title: 'Scan Direction',

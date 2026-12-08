@@ -186,6 +186,7 @@ export default function App() {
       totalPairs: 0,
       currentPairLabel: '',
       cooldownSeconds: 0,
+      cooldownWindowSeconds: null,
       rateLimitText: null,
       offersFoundTotal: 0,
       edgesAddedCount: 0,

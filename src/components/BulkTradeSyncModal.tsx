@@ -20,12 +20,14 @@ import {
   BRIDGE_SCRIPT_FILENAME,
   TAMPERMONKEY_BRIDGE_SCRIPT,
 } from '../data/tampermonkeyBridgeScript';
-import type {
-  BulkTradeScanConfig,
-  BulkTradeScanProgress,
-  TradeHubChoice,
-  TradeScanDirection,
-  TradeScanScope,
+import {
+  estimateScanDurationSeconds,
+  formatDurationEstimate,
+  type BulkTradeScanConfig,
+  type BulkTradeScanProgress,
+  type TradeHubChoice,
+  type TradeScanDirection,
+  type TradeScanScope,
 } from '../services/bulkTradeScanner';
 import type { BridgeStatus } from '../services/tradeBridgeService';
 import { formatTimestamp } from '../utils/formatters';
@@ -54,9 +56,9 @@ interface BulkTradeSyncModalProps {
 }
 
 const SCOPE_OPTIONS: Array<{ id: TradeScanScope; label: string; hint: string }> = [
-  { id: 'TOP_12', label: 'Top 12 Liquid', hint: '~24 queries · ~40s' },
-  { id: 'TOP_20', label: 'Top 20 Liquid', hint: '~40 queries · ~65s' },
-  { id: 'CUSTOM_CATEGORIES', label: 'Active Categories', hint: 'Uses sidebar' },
+  { id: 'FAST_SAFE', label: 'Fast Safe', hint: '12 max · ~22s · 0 cooldown' },
+  { id: 'STANDARD', label: 'Standard', hint: '24 max · ~2m w/ cooldown' },
+  { id: 'DEEP_ACTIVE', label: 'Deep / Active', hint: '36 max · ~3.5m · sidebar' },
 ];
 
 const DIRECTION_OPTIONS: Array<{ id: TradeScanDirection; label: string }> = [
@@ -367,9 +369,15 @@ export const BulkTradeSyncModal: React.FC<BulkTradeSyncModalProps> = ({
               <h3 className="text-[11px] font-bold tracking-[0.06em] uppercase text-[#d99a38]">
                 Scanner Configuration
               </h3>
-              <span className="num text-[11px] text-[#8b95a8]">
-                Est. <span className="text-[#e5e7eb] font-semibold">{estimatedPairCount}</span>{' '}
-                pairs (~{Math.max(5, Math.round(estimatedPairCount * 1.7))}s)
+              <span
+                data-testid="modal-scan-estimate"
+                className="num text-[11px] text-[#8b95a8]"
+              >
+                Est.{' '}
+                <span className="text-[#e5e7eb] font-semibold">
+                  {estimatedPairCount}
+                </span>{' '}
+                pairs ({formatDurationEstimate(estimateScanDurationSeconds(estimatedPairCount))})
               </span>
             </div>
 
@@ -600,8 +608,12 @@ export const BulkTradeSyncModal: React.FC<BulkTradeSyncModalProps> = ({
                   />
                 </div>
                 {progress.cooldownSeconds > 0 && (
-                  <div className="text-[11px] num text-[#fbbf24]">
-                    Rate-limit cooldown: {progress.cooldownSeconds}s…
+                  <div
+                    data-testid="scan-cooldown-message"
+                    className="text-[11px] num text-[#fbbf24]"
+                  >
+                    Waiting for GGG {progress.cooldownWindowSeconds ?? 90}s
+                    rate-limit window: {progress.cooldownSeconds}s...
                   </div>
                 )}
               </div>
@@ -718,7 +730,8 @@ export const BulkTradeSyncModal: React.FC<BulkTradeSyncModalProps> = ({
                     <thead>
                       <tr className="text-[#647084] border-b border-[#191e29] bg-[#11141c]">
                         <th className="py-1 px-2.5 text-left font-medium">Pair</th>
-                        <th className="py-1 px-2 text-right font-medium">Offers</th>
+                        <th className="py-1 px-1.5 text-right font-medium">Min</th>
+                        <th className="py-1 px-1.5 text-right font-medium">Offers</th>
                         <th className="py-1 px-2 text-right font-medium">Median Ratio</th>
                         <th className="py-1 px-2.5 text-left font-medium">Status</th>
                       </tr>
@@ -729,10 +742,13 @@ export const BulkTradeSyncModal: React.FC<BulkTradeSyncModalProps> = ({
                           key={entry.id}
                           className="border-b border-[#141822] last:border-b-0"
                         >
-                          <td className="py-1 px-2.5 text-[#cbd5e1] truncate max-w-[190px]">
+                          <td className="py-1 px-2.5 text-[#cbd5e1] truncate max-w-[175px]">
                             {entry.pairLabel}
                           </td>
-                          <td className="py-1 px-2 text-right text-[#94a3b8]">
+                          <td className="py-1 px-1.5 text-right text-[#8b95a8]">
+                            {entry.minBulkStock}
+                          </td>
+                          <td className="py-1 px-1.5 text-right text-[#94a3b8]">
                             {entry.offersFound}
                           </td>
                           <td className="py-1 px-2 text-right text-[#56c8e0] font-semibold">
@@ -740,9 +756,7 @@ export const BulkTradeSyncModal: React.FC<BulkTradeSyncModalProps> = ({
                           </td>
                           <td className="py-1 px-2.5">
                             {entry.status === 'added' ? (
-                              <span className="text-[#4ade80]">
-                                Added (min {entry.minBulkStock ?? 1})
-                              </span>
+                              <span className="text-[#4ade80]">Added</span>
                             ) : entry.status === 'error' ? (
                               <span className="text-[#f87171]">
                                 {entry.reason ?? 'Error'}
