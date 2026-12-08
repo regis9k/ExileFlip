@@ -10,6 +10,8 @@ import {
 } from 'lucide-react';
 import type { Item, LoopSimulationResult } from '../types/market';
 import { formatPct, formatSignedInt } from '../utils/formatters';
+import { HelpTooltip } from './HelpTooltip';
+import { ItemIcon } from './ItemIcon';
 
 interface WorkspaceControlsBarProps {
   baseCurrencies: Item[];
@@ -75,54 +77,66 @@ export const WorkspaceControlsBar: React.FC<WorkspaceControlsBarProps> = ({
       <div className="rounded-md border border-[#232836] bg-[#12151c] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Base Currencies (Start & End) */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-[#8b95a8] whitespace-nowrap mr-0.5">
-            Base Currencies:
-          </span>
+          <HelpTooltip tooltipKey="ws_base_currencies" placement="bottom">
+            <span className="text-[11px] font-medium text-[#8b95a8] whitespace-nowrap mr-0.5 cursor-help">
+              Base Currencies:
+            </span>
+          </HelpTooltip>
 
           {primaryBases.map((item) => {
             const active = selectedSet.has(item.id);
             return (
-              <button
+              <HelpTooltip
                 key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onToggleBaseCurrency(item.id)}
-                className={`w-[86px] py-1 px-2.5 rounded border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
-                    : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb] hover:border-[#343c52]'
-                }`}
+                tooltipKey={
+                  item.id === 'exalted' ? 'ws_base_exalted' : 'ws_base_divine'
+                }
+                placement="bottom"
               >
-                {item.id === 'exalted' ? 'Exalted' : 'Divine'}
-              </button>
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onToggleBaseCurrency(item.id)}
+                  className={`min-w-[86px] py-1 px-2.5 rounded border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
+                      : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb] hover:border-[#343c52]'
+                  }`}
+                >
+                  <ItemIcon item={item} />
+                  <span>{item.id === 'exalted' ? 'Exalted' : 'Divine'}</span>
+                </button>
+              </HelpTooltip>
             );
           })}
 
           {/* Custom Dark Dropdown for Optional Base Currencies */}
           <div className="relative" ref={dropdownRef}>
-            <button
-              type="button"
-              aria-expanded={dropdownOpen}
-              aria-haspopup="listbox"
-              onClick={() => setDropdownOpen((v) => !v)}
-              className={`py-1 px-2.5 rounded border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
-                activeOptionalCount > 0 || dropdownOpen
-                  ? 'border-[#374156] bg-[#181d29] text-[#e5e7eb]'
-                  : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
-              }`}
-            >
-              <span>+ Other Base Currencies</span>
-              {activeOptionalCount > 0 && (
-                <span className="num text-[11px] font-bold text-[#e8b04b]">
-                  ({activeOptionalCount})
-                </span>
-              )}
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[#647084] transition-transform ${
-                  dropdownOpen ? 'rotate-180' : ''
+            <HelpTooltip tooltipKey="ws_base_other" placement="bottom">
+              <button
+                type="button"
+                aria-expanded={dropdownOpen}
+                aria-haspopup="listbox"
+                onClick={() => setDropdownOpen((v) => !v)}
+                className={`py-1 px-2.5 rounded border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeOptionalCount > 0 || dropdownOpen
+                    ? 'border-[#374156] bg-[#181d29] text-[#e5e7eb]'
+                    : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
                 }`}
-              />
-            </button>
+              >
+                <span>+ Other Base Currencies</span>
+                {activeOptionalCount > 0 && (
+                  <span className="num text-[11px] font-bold text-[#e8b04b]">
+                    ({activeOptionalCount})
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#647084] transition-transform ${
+                    dropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </HelpTooltip>
 
             {dropdownOpen && (
               <div
@@ -160,6 +174,7 @@ export const WorkspaceControlsBar: React.FC<WorkspaceControlsBarProps> = ({
                           >
                             {active && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                           </span>
+                          <ItemIcon item={item} />
                           <span className="truncate">{item.name}</span>
                         </span>
                         <span className="num text-[11px] text-[#647084] shrink-0">
@@ -178,7 +193,11 @@ export const WorkspaceControlsBar: React.FC<WorkspaceControlsBarProps> = ({
         </div>
 
         {/* Filter Route / Item Search Input */}
-        <div className="relative w-full sm:w-64 lg:w-72">
+        <HelpTooltip
+          tooltipKey="ws_route_search"
+          placement="bottom"
+          className="relative block w-full sm:w-64 lg:w-72"
+        >
           <Search className="w-3.5 h-3.5 text-[#647084] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -198,35 +217,37 @@ export const WorkspaceControlsBar: React.FC<WorkspaceControlsBarProps> = ({
               <X className="w-3.5 h-3.5" />
             </button>
           )}
-        </div>
+        </HelpTooltip>
       </div>
 
       {/* Row 2: Collapsed-by-default single-line strip matching ExileWeight's Selected Mods bar */}
       <div className="rounded-md border border-[#232836] bg-[#12151c] overflow-hidden">
         <div className="px-3.5 py-2 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            aria-expanded={pinnedStripExpanded}
-            onClick={() => setPinnedStripExpanded((v) => !v)}
-            className="flex items-center gap-2 text-xs font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
-          >
-            {pinnedStripExpanded ? (
-              <ChevronDown className="w-3.5 h-3.5 text-[#8b95a8]" />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 text-[#8b95a8]" />
-            )}
-            <span>
-              Pinned / Manually Edited Loops{' '}
-              <span className="num text-[#e8b04b]">
-                ({pinnedAndEditedLoops.length})
+          <HelpTooltip tooltipKey="ws_pinned_strip" placement="bottom">
+            <button
+              type="button"
+              aria-expanded={pinnedStripExpanded}
+              onClick={() => setPinnedStripExpanded((v) => !v)}
+              className="flex items-center gap-2 text-xs font-medium text-[#cbd5e1] hover:text-white cursor-pointer"
+            >
+              {pinnedStripExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#8b95a8]" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#8b95a8]" />
+              )}
+              <span>
+                Pinned / Manually Edited Loops{' '}
+                <span className="num text-[#e8b04b]">
+                  ({pinnedAndEditedLoops.length})
+                </span>
               </span>
-            </span>
-            {pinnedAndEditedLoops.length > 0 && !pinnedStripExpanded && (
-              <span className="text-[11px] text-[#647084] hidden md:inline">
-                · Click to expand
-              </span>
-            )}
-          </button>
+              {pinnedAndEditedLoops.length > 0 && !pinnedStripExpanded && (
+                <span className="text-[11px] text-[#647084] hidden md:inline">
+                  · Click to expand
+                </span>
+              )}
+            </button>
+          </HelpTooltip>
 
           {pinnedAndEditedLoops.length > 0 && (
             <button

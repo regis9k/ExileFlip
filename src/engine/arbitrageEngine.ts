@@ -5,9 +5,11 @@ import type {
   LoopSimulationResult,
   MarketEdge,
   MarketSnapshot,
+  MarketType,
   RadarFilters,
   ScanResult,
   SimulatedStep,
+  StepOverride,
 } from '../types/market';
 
 export interface GraphIndex {
@@ -81,6 +83,10 @@ export function simulateLoop({
     const toItem = itemMap.get(edge.to)!;
     const stepOverride = overrides?.steps?.[i];
 
+    const effectiveMarket: MarketType = stepOverride?.market ?? edge.market;
+    const isMarketModified =
+      stepOverride?.market !== undefined && stepOverride.market !== edge.market;
+
     const effectiveGive =
       stepOverride?.give !== undefined ? stepOverride.give : edge.instantGive;
     const effectiveGet =
@@ -95,7 +101,7 @@ export function simulateLoop({
         : toItem.defaultGoldFeePerUnit;
 
     const effectiveGoldFeePerUnit =
-      edge.market === 'ALVA'
+      effectiveMarket === 'ALVA'
         ? Math.max(
             0,
             Number.isFinite(stepOverride?.goldFeePerUnit ?? baseGoldFee)
@@ -105,11 +111,11 @@ export function simulateLoop({
         : 0;
 
     const isGoldModified =
-      edge.market === 'ALVA' &&
+      effectiveMarket === 'ALVA' &&
       stepOverride?.goldFeePerUnit !== undefined &&
       stepOverride.goldFeePerUnit !== baseGoldFee;
 
-    if (edge.market === 'TRADE') {
+    if (effectiveMarket === 'TRADE') {
       tradeStepCount += 1;
     }
 
@@ -144,7 +150,8 @@ export function simulateLoop({
           Math.ceil((received * effectiveGive) / effectiveGet - EPS)
         );
         leftover = Math.max(0, inputUnits - spent);
-        stepGold = edge.market === 'ALVA' ? received * effectiveGoldFeePerUnit : 0;
+        stepGold =
+          effectiveMarket === 'ALVA' ? received * effectiveGoldFeePerUnit : 0;
         stepExecutable = true;
       } else {
         allExecutable = false;
@@ -160,6 +167,8 @@ export function simulateLoop({
       edge,
       fromItem,
       toItem,
+      effectiveMarket,
+      isMarketModified,
       effectiveGive,
       effectiveGet,
       isRateModified,
@@ -254,7 +263,11 @@ export function pruneMatchingOverrides(
         : toItem.defaultGoldFeePerUnit
       : 0;
 
-    const nextStepOv: { give?: number; get?: number; goldFeePerUnit?: number } = {};
+    const nextStepOv: StepOverride = {};
+    if (stepOv.market !== undefined && stepOv.market !== edge.market) {
+      nextStepOv.market = stepOv.market;
+    }
+    const effectiveMarket = nextStepOv.market ?? edge.market;
     if (stepOv.give !== undefined && stepOv.give !== edge.instantGive) {
       nextStepOv.give = stepOv.give;
     }
@@ -262,7 +275,7 @@ export function pruneMatchingOverrides(
       nextStepOv.get = stepOv.get;
     }
     if (
-      edge.market === 'ALVA' &&
+      effectiveMarket === 'ALVA' &&
       stepOv.goldFeePerUnit !== undefined &&
       stepOv.goldFeePerUnit !== baseGoldFee
     ) {
@@ -334,7 +347,8 @@ export function scanArbitrageLoops(
   graph: GraphIndex,
   filters: RadarFilters,
   customGoldFees?: Record<string, number>,
-  loopOverridesMap?: Record<string, LoopOverrides>
+  loopOverridesMap?: Record<string, LoopOverrides>,
+  skipFallbackProbe = false
 ): ScanResult {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
@@ -376,6 +390,11 @@ export function scanArbitrageLoops(
   let cyclesPrunedByMultiplier = 0;
   let cyclesSkippedByBudget = 0;
   let cyclesFilteredOut = 0;
+  let blockedByBudgetCount = 0;
+  const blockedBaseCurrencyIds: string[] = [];
+  let hiddenByMaxGoldCount = 0;
+  let hiddenByUnprofitableCount = 0;
+  let hiddenByLiqWarnCount = 0;
 
   const discovered: LoopSimulationResult[] = [];
   const seenKeys = new Set<string>();
@@ -393,8 +412,9 @@ export function scanArbitrageLoops(
       startItem.refPriceEx > 0 ? Math.floor(safeBudgetEx / startItem.refPriceEx) : 0;
 
     if (baseBudgetUnits < 1) {
-      // Count potential cycles skipped only lightly — skip DFS if we can't even afford 1 unit
       cyclesSkippedByBudget += 1;
+      blockedByBudgetCount += 1;
+      blockedBaseCurrencyIds.push(startId);
       continue;
     }
 
@@ -450,6 +470,35 @@ export function scanArbitrageLoops(
               let keep = true;
               if (filters.profitableOnly && (!sim.executable || sim.netProfit <= 0)) {
                 keep = false;
+                if (!sim.executable) {
+                  blockedByBudgetCount += 1;
+                } else {
+                  hiddenByUnprofitableCount += 1;
+                }
+              }
+
+              let matchesSearch = true;
+              if (searchTerms.length > 0) {
+                const routeHaystack = [
+                  sim.startItem.name,
+                  sim.startItem.shortName,
+                  ...sim.steps.map(
+                    (s) =>
+                      `${s.toItem.name} ${s.toItem.shortName} ${s.effectiveMarket}`
+                  ),
+                ]
+                  .join(' ')
+                  .toLowerCase();
+                for (const term of searchTerms) {
+                  if (!routeHaystack.includes(term)) {
+                    matchesSearch = false;
+                    break;
+                  }
+                }
+              }
+
+              if (keep && !matchesSearch) {
+                keep = false;
               }
               if (
                 keep &&
@@ -458,24 +507,11 @@ export function scanArbitrageLoops(
                 sim.totalGold > filters.maxGold
               ) {
                 keep = false;
+                hiddenByMaxGoldCount += 1;
               }
               if (keep && filters.hideLiquidityWarnings && sim.liquidityWarning) {
                 keep = false;
-              }
-              if (keep && searchTerms.length > 0) {
-                const routeHaystack = [
-                  sim.startItem.name,
-                  sim.startItem.shortName,
-                  ...sim.steps.map((s) => `${s.toItem.name} ${s.toItem.shortName} ${s.edge.market}`),
-                ]
-                  .join(' ')
-                  .toLowerCase();
-                for (const term of searchTerms) {
-                  if (!routeHaystack.includes(term)) {
-                    keep = false;
-                    break;
-                  }
-                }
+                hiddenByLiqWarnCount += 1;
               }
 
               if (keep) {
@@ -502,6 +538,18 @@ export function scanArbitrageLoops(
     dfs(startId, 1, 0, 1);
   }
 
+  let hiddenByMinLiqCount = 0;
+  if (!skipFallbackProbe && discovered.length === 0 && minVol > 10) {
+    const probe = scanArbitrageLoops(
+      graph,
+      { ...filters, minHourlyVolumeEx: 10 },
+      customGoldFees,
+      loopOverridesMap,
+      true
+    );
+    hiddenByMinLiqCount = probe.loops.length;
+  }
+
   const sorted = sortLoops(discovered, filters.sortField, filters.sortDirection);
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
@@ -515,6 +563,12 @@ export function scanArbitrageLoops(
     cyclesFilteredOut,
     matchingLoops: sorted.length,
     calcTimeMs: Number((t1 - t0).toFixed(2)),
+    blockedByBudgetCount,
+    blockedBaseCurrencyIds,
+    hiddenByMinLiqCount,
+    hiddenByMaxGoldCount,
+    hiddenByUnprofitableCount,
+    hiddenByLiqWarnCount,
   };
 
   return { loops: sorted, diagnostics };

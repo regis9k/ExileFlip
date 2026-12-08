@@ -71,6 +71,13 @@ function normalizeExternalSnapshotPayload(
       ...(typeof rec.overviewType === 'string' && rec.overviewType.length > 0
         ? { overviewType: rec.overviewType }
         : {}),
+      ...(typeof rec.image === 'string' && rec.image.trim().length > 0
+        ? {
+            image: rec.image.trim().startsWith('/')
+              ? `https://web.poecdn.com${rec.image.trim()}`
+              : rec.image.trim(),
+          }
+        : {}),
     });
   }
 

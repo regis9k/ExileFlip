@@ -12,6 +12,7 @@ import {
 import type { DataSourceMode, MarketSnapshot } from '../types/market';
 import { formatTimestamp } from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
+import { HelpTooltip } from './HelpTooltip';
 
 interface CenterTopBarProps {
   leftSidebarCollapsed: boolean;
@@ -84,15 +85,16 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
       {/* Left: Sidebar restore (if collapsed) + Fixed-Width Source Status Badge + Live/Mock Toggle */}
       <div className="flex items-center gap-1.5 2xl:gap-2 min-w-0 shrink">
         {leftSidebarCollapsed && (
-          <button
-            type="button"
-            onClick={onExpandLeftSidebar}
-            aria-label="Expand saved presets sidebar"
-            title="Expand sidebar"
-            className="p-1.5 rounded border border-[#232836] bg-[#12151c] text-[#cbd5e1] hover:border-[#374156] hover:text-white transition-colors shrink-0 cursor-pointer"
-          >
-            <PanelLeftOpen className="w-3.5 h-3.5" />
-          </button>
+          <HelpTooltip tooltipKey="top_expand_sidebar" placement="bottom">
+            <button
+              type="button"
+              onClick={onExpandLeftSidebar}
+              aria-label="Expand saved presets sidebar"
+              className="p-1.5 rounded border border-[#232836] bg-[#12151c] text-[#cbd5e1] hover:border-[#374156] hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            </button>
+          </HelpTooltip>
         )}
 
         <div
@@ -117,109 +119,124 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
         </div>
 
         {/* Compact Fixed-Width Live / Mock Segmented Toggle */}
-        <div
-          role="group"
-          aria-label="Data source mode"
-          className="inline-flex items-center rounded border border-[#232836] bg-[#0b0d11] p-0.5 shrink-0"
-        >
-          <button
-            type="button"
-            aria-pressed={dataSourceMode === 'LIVE'}
-            onClick={() => onChangeDataSourceMode('LIVE')}
-            className={`w-[36px] 2xl:w-[40px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
-              dataSourceMode === 'LIVE'
-                ? 'bg-[#241c0e] text-[#f3d18d] border border-[#6e4e1c]'
-                : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
-            }`}
+        <HelpTooltip tooltipKey="top_data_mode" placement="bottom">
+          <div
+            role="group"
+            aria-label="Data source mode"
+            className="inline-flex items-center rounded border border-[#232836] bg-[#0b0d11] p-0.5 shrink-0"
           >
-            Live
-          </button>
-          <button
-            type="button"
-            aria-pressed={dataSourceMode === 'MOCK'}
-            onClick={() => onChangeDataSourceMode('MOCK')}
-            className={`w-[38px] 2xl:w-[42px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
-              dataSourceMode === 'MOCK'
-                ? 'bg-[#1c2230] text-[#e5e7eb] border border-[#374156]'
-                : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
-            }`}
-          >
-            Mock
-          </button>
-        </div>
+            <button
+              type="button"
+              aria-pressed={dataSourceMode === 'LIVE'}
+              onClick={() => onChangeDataSourceMode('LIVE')}
+              className={`w-[36px] 2xl:w-[40px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
+                dataSourceMode === 'LIVE'
+                  ? 'bg-[#241c0e] text-[#f3d18d] border border-[#6e4e1c]'
+                  : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
+              }`}
+            >
+              Live
+            </button>
+            <button
+              type="button"
+              aria-pressed={dataSourceMode === 'MOCK'}
+              onClick={() => onChangeDataSourceMode('MOCK')}
+              className={`w-[38px] 2xl:w-[42px] py-0.5 rounded-sm text-[10px] 2xl:text-[11px] font-semibold text-center transition-colors cursor-pointer ${
+                dataSourceMode === 'MOCK'
+                  ? 'bg-[#1c2230] text-[#e5e7eb] border border-[#374156]'
+                  : 'text-[#647084] hover:text-[#cbd5e1] border border-transparent'
+              }`}
+            >
+              Mock
+            </button>
+          </div>
+        </HelpTooltip>
       </div>
 
       {/* Right: Primary Gold CTA + Action Buttons */}
       <div className="flex items-center gap-1 2xl:gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onInspectBestLoop}
-          disabled={!hasBestLoop}
-          className="px-2 2xl:px-3 py-1.5 rounded bg-[#d99a38] hover:bg-[#e5a846] disabled:bg-[#2a2417] disabled:text-[#6b5d3f] text-[#0b0d11] text-[11px] 2xl:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
-        >
-          <Radar className="w-3.5 h-3.5 shrink-0" />
-          <span>Inspect Best Loop</span>
-        </button>
+        <HelpTooltip tooltipKey="top_inspect_best" placement="bottom">
+          <button
+            type="button"
+            onClick={onInspectBestLoop}
+            disabled={!hasBestLoop}
+            className="px-2 2xl:px-3 py-1.5 rounded bg-[#d99a38] hover:bg-[#e5a846] disabled:bg-[#2a2417] disabled:text-[#6b5d3f] text-[#0b0d11] text-[11px] 2xl:text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Radar className="w-3.5 h-3.5 shrink-0" />
+            <span>Inspect Best Loop</span>
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onOpenGoldFees}
-          className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          <Coins className="w-3.5 h-3.5 text-[#d99a38] shrink-0" />
-          <span>Gold Fees</span>
-        </button>
+        <HelpTooltip tooltipKey="top_gold_fees" placement="bottom">
+          <button
+            type="button"
+            onClick={onOpenGoldFees}
+            className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Coins className="w-3.5 h-3.5 text-[#d99a38] shrink-0" />
+            <span>Gold Fees</span>
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onCopyLink}
-          className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          <Link2 className="w-3.5 h-3.5 text-[#8b95a8] shrink-0" />
-          <span>Copy Link</span>
-        </button>
+        <HelpTooltip tooltipKey="top_copy_link" placement="bottom">
+          <button
+            type="button"
+            onClick={onCopyLink}
+            className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5 text-[#8b95a8] shrink-0" />
+            <span>Copy Link</span>
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onOpenShareModal}
-          className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#1d5869]/60 bg-[#0e1c24] hover:bg-[#132630] hover:border-[#2a7990] text-[#7dd3fc] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          <Share2 className="w-3.5 h-3.5 shrink-0" />
-          <span>Share Setup</span>
-        </button>
+        <HelpTooltip tooltipKey="top_share_setup" placement="bottom">
+          <button
+            type="button"
+            onClick={onOpenShareModal}
+            className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#1d5869]/60 bg-[#0e1c24] hover:bg-[#132630] hover:border-[#2a7990] text-[#7dd3fc] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Share Setup</span>
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onOpenSavePreset}
-          className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#6e4e1c]/70 bg-[#1a160e] hover:bg-[#241d11] text-[#e8b04b] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          <Bookmark className="w-3.5 h-3.5 shrink-0" />
-          <span>Save Preset</span>
-        </button>
+        <HelpTooltip tooltipKey="top_save_preset" placement="bottom">
+          <button
+            type="button"
+            onClick={onOpenSavePreset}
+            className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#6e4e1c]/70 bg-[#1a160e] hover:bg-[#241d11] text-[#e8b04b] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5 shrink-0" />
+            <span>Save Preset</span>
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onOpenHelp}
-          aria-label="Open formulas and arbitrage help"
-          title="Help & Formulas"
-          className="p-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#8b95a8] hover:text-[#e5e7eb] shrink-0 transition-colors cursor-pointer"
-        >
-          <HelpCircle className="w-3.5 h-3.5" />
-        </button>
+        <HelpTooltip tooltipKey="top_help" placement="bottom">
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            aria-label="Open formulas and arbitrage help"
+            className="p-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#8b95a8] hover:text-[#e5e7eb] shrink-0 transition-colors cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        </HelpTooltip>
 
-        <button
-          type="button"
-          onClick={onUpdateData}
-          disabled={isRefreshing}
-          className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 text-[#d99a38] shrink-0 ${
-              isRefreshing ? 'animate-spin' : ''
-            }`}
-          />
-          <span>Update Data</span>
-        </button>
+        <HelpTooltip tooltipKey="top_update_data" placement="bottom">
+          <button
+            type="button"
+            onClick={onUpdateData}
+            disabled={isRefreshing}
+            className="px-2 2xl:px-2.5 py-1.5 rounded border border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1] text-[11px] 2xl:text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-[#d99a38] shrink-0 ${
+                isRefreshing ? 'animate-spin' : ''
+              }`}
+            />
+            <span>Update Data</span>
+          </button>
+        </HelpTooltip>
       </div>
 
       <FloatingTooltip anchorRect={statusRect} placement="bottom" maxWidth={310}>

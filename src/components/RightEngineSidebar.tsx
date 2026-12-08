@@ -19,6 +19,7 @@ import {
 } from '../types/market';
 import { formatPct, formatSignedInt } from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
+import { HelpTooltip } from './HelpTooltip';
 
 interface RightEngineSidebarProps {
   filters: RadarFilters;
@@ -32,14 +33,8 @@ interface RightEngineSidebarProps {
   onSelectLeague: (league: string) => void;
   onRefreshLeagues: () => void;
   isLiveAlvaOnlySnapshot: boolean;
+  divineRefPriceEx: number;
 }
-
-const BUDGET_PRESETS = [
-  { label: '100', value: 100 },
-  { label: '300', value: 300 },
-  { label: '1k', value: 1000 },
-  { label: '5k', value: 5000 },
-] as const;
 
 const STRATEGY_OPTIONS: Array<{ id: MarketStrategy; label: string }> = [
   { id: 'HYBRID_MAX_1_TRADE', label: 'Hybrid ≤1T' },
@@ -68,12 +63,24 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   onSelectLeague,
   onRefreshLeagues,
   isLiveAlvaOnlySnapshot,
+  divineRefPriceEx,
 }) => {
   const [payloadExpanded, setPayloadExpanded] = useState(false);
-  const [limitTipRect, setLimitTipRect] = useState<DOMRect | null>(null);
   const [strategyTipRect, setStrategyTipRect] = useState<DOMRect | null>(null);
   const [leagueMenuOpen, setLeagueMenuOpen] = useState(false);
   const leagueDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const safeDivPrice =
+    Number.isFinite(divineRefPriceEx) && divineRefPriceEx > 0
+      ? divineRefPriceEx
+      : 350;
+  const budgetPresets = [
+    { label: '300', value: 300 },
+    { label: '1k', value: 1000 },
+    { label: '2 Div', value: Math.max(100, Math.ceil(2 * safeDivPrice)) },
+    { label: '5 Div', value: Math.max(250, Math.ceil(5 * safeDivPrice)) },
+  ];
+  const divEquivDisplay = (filters.budgetEx / safeDivPrice).toFixed(1);
 
   useEffect(() => {
     if (!leagueMenuOpen) return;
@@ -203,19 +210,23 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         <div className="space-y-1">
           <div className="text-[11px] text-[#8b95a8]">Execution Mode</div>
           <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              aria-pressed="true"
-              className="py-1 px-2 rounded border border-[#c88a2e] bg-[#241c0e] text-[#f3d18d] text-[11px] font-semibold whitespace-nowrap cursor-default"
+            <HelpTooltip
+              tooltipKey="eng_mode_instant"
+              placement="left"
+              className="block w-full"
             >
-              Instant (Taker)
-            </button>
-            <div
-              onMouseEnter={(e) =>
-                setLimitTipRect(e.currentTarget.getBoundingClientRect())
-              }
-              onMouseLeave={() => setLimitTipRect(null)}
-              className="w-full"
+              <button
+                type="button"
+                aria-pressed="true"
+                className="w-full py-1 px-2 rounded border border-[#c88a2e] bg-[#241c0e] text-[#f3d18d] text-[11px] font-semibold whitespace-nowrap cursor-default"
+              >
+                Instant (Taker)
+              </button>
+            </HelpTooltip>
+            <HelpTooltip
+              tooltipKey="eng_mode_limit"
+              placement="left"
+              className="block w-full"
             >
               <button
                 type="button"
@@ -225,17 +236,23 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               >
                 Limit (Soon)
               </button>
-            </div>
+            </HelpTooltip>
           </div>
         </div>
 
         {/* Max Steps */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#8b95a8]">Max Steps</span>
+            <HelpTooltip tooltipKey="eng_max_steps" placement="left">
+              <span className="text-[#8b95a8] cursor-help">Max Steps</span>
+            </HelpTooltip>
             <span className="num text-[#647084]">2–4 hops</span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <HelpTooltip
+            tooltipKey="eng_max_steps"
+            placement="left"
+            className="grid grid-cols-3 gap-1.5"
+          >
             {([2, 3, 4] as const).map((steps) => {
               const active = filters.maxSteps === steps;
               return (
@@ -256,45 +273,62 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 </button>
               );
             })}
-          </div>
+          </HelpTooltip>
         </div>
 
-        {/* Budget (Ex equiv.) */}
+        {/* Budget (Ex equiv.) + same-line Divine conversion readout */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="engine-budget-input"
-              className="text-[11px] text-[#8b95a8] whitespace-nowrap"
+          <div className="flex items-center justify-between gap-1.5">
+            <HelpTooltip
+              tooltipKey="eng_budget"
+              placement="left"
+              className="flex items-center gap-1.5 min-w-0"
             >
-              Budget (Ex equiv.)
-            </label>
-            <div className="relative flex items-center">
-              <input
-                id="engine-budget-input"
-                type="number"
-                min={0}
-                max={1000000}
-                value={filters.budgetEx === 0 ? '' : filters.budgetEx}
-                onChange={(e) => handleBudgetInput(e.target.value)}
-                placeholder="300"
-                className="w-[92px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 pr-7 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
-              />
-              <span className="pointer-events-none absolute right-2 text-[10px] num text-[#647084]">
-                Ex
+              <label
+                htmlFor="engine-budget-input"
+                className="text-[11px] text-[#8b95a8] whitespace-nowrap cursor-help"
+              >
+                Budget (Ex)
+              </label>
+              <span
+                data-testid="budget-divine-equiv"
+                className="num text-[10px] text-[#647084] whitespace-nowrap truncate"
+              >
+                ≈ {divEquivDisplay} Div
               </span>
-            </div>
+            </HelpTooltip>
+            <HelpTooltip tooltipKey="eng_budget" placement="left">
+              <div className="relative flex items-center shrink-0">
+                <input
+                  id="engine-budget-input"
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  value={filters.budgetEx === 0 ? '' : filters.budgetEx}
+                  onChange={(e) => handleBudgetInput(e.target.value)}
+                  placeholder="300"
+                  className="w-[92px] rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 pr-7 text-right text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
+                />
+                <span className="pointer-events-none absolute right-2 text-[10px] num text-[#647084]">
+                  Ex
+                </span>
+              </div>
+            </HelpTooltip>
           </div>
           <div className="grid grid-cols-4 gap-1">
-            {BUDGET_PRESETS.map((preset) => {
+            {budgetPresets.map((preset) => {
               const active = filters.budgetEx === preset.value;
               return (
                 <button
                   key={preset.label}
                   type="button"
                   onClick={() =>
-                    onChangeFilters((prev) => ({ ...prev, budgetEx: preset.value }))
+                    onChangeFilters((prev) => ({
+                      ...prev,
+                      budgetEx: preset.value,
+                    }))
                   }
-                  className={`py-0.5 rounded border text-[11px] num font-medium transition-colors cursor-pointer ${
+                  className={`py-0.5 rounded border text-[11px] num font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     active
                       ? 'border-[#c88a2e] bg-[#241c0e] text-[#f3d18d]'
                       : 'border-[#232836] bg-[#161a23] text-[#94a3b8] hover:text-[#e5e7eb] hover:border-[#343c52]'
@@ -309,34 +343,56 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
 
         {/* Compact Live KPI Strip */}
         <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-[#1f2430]">
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
-            <div className="text-[10px] text-[#647084] truncate">Matching</div>
-            <div
-              data-testid="kpi-matching-loops"
-              className="num text-xs font-semibold text-[#e5e7eb] mt-0.5"
-            >
-              {diagnostics.matchingLoops} loops
-            </div>
-          </div>
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
-            <div className="text-[10px] text-[#647084] truncate">Top Net/ROI</div>
-            <div className="num text-xs font-semibold text-[#4ade80] mt-0.5 truncate">
-              {topLoop
-                ? `${formatSignedInt(topLoop.netProfit)} ${topLoop.startItem.shortName}`
-                : '—'}
-            </div>
-            {topLoop && (
-              <div className="num text-[10px] text-[#8b95a8] leading-tight">
-                {formatPct(topLoop.realRoiPct)}
+          <HelpTooltip
+            tooltipKey="eng_kpi_matching"
+            placement="left"
+            className="block"
+          >
+            <div className="h-full rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
+              <div className="text-[10px] text-[#647084] truncate">Matching</div>
+              <div
+                data-testid="kpi-matching-loops"
+                className="num text-xs font-semibold text-[#e5e7eb] mt-0.5"
+              >
+                {diagnostics.matchingLoops} loops
               </div>
-            )}
-          </div>
-          <div className="rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
-            <div className="text-[10px] text-[#647084] truncate">Calc Time</div>
-            <div className="num text-xs font-semibold text-[#94a3b8] mt-0.5">
-              {diagnostics.calcTimeMs.toFixed(1)} ms
             </div>
-          </div>
+          </HelpTooltip>
+          <HelpTooltip
+            tooltipKey="eng_kpi_top_net"
+            placement="left"
+            className="block"
+          >
+            <div className="h-full rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
+              <div className="text-[10px] text-[#647084] truncate">
+                Top Net/ROI
+              </div>
+              <div className="num text-xs font-semibold text-[#4ade80] mt-0.5 truncate">
+                {topLoop
+                  ? `${formatSignedInt(topLoop.netProfit)} ${topLoop.startItem.shortName}`
+                  : '—'}
+              </div>
+              {topLoop && (
+                <div className="num text-[10px] text-[#8b95a8] leading-tight">
+                  {formatPct(topLoop.realRoiPct)}
+                </div>
+              )}
+            </div>
+          </HelpTooltip>
+          <HelpTooltip
+            tooltipKey="eng_kpi_calc_time"
+            placement="left"
+            className="block"
+          >
+            <div className="h-full rounded bg-[#0e1117] border border-[#1f2430] px-2 py-1">
+              <div className="text-[10px] text-[#647084] truncate">
+                Calc Time
+              </div>
+              <div className="num text-xs font-semibold text-[#94a3b8] mt-0.5">
+                {diagnostics.calcTimeMs.toFixed(1)} ms
+              </div>
+            </div>
+          </HelpTooltip>
         </div>
       </section>
 
@@ -346,49 +402,62 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
           <h2 className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             QUICK RADAR FILTERS
           </h2>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Reset</span>
-          </button>
+          <HelpTooltip tooltipKey="flt_reset" placement="left">
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </HelpTooltip>
         </div>
 
         {/* Compact 1-Row League Picker (Custom Dark Dropdown matching ExileWeight) */}
         <div className="space-y-1" ref={leagueDropdownRef}>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#8b95a8]">League</span>
-            <button
-              type="button"
-              onClick={onRefreshLeagues}
-              disabled={isRefreshingLeagues}
-              className="text-[10px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw
-                className={`w-2.5 h-2.5 ${isRefreshingLeagues ? 'animate-spin' : ''}`}
-              />
-              <span>Refresh</span>
-            </button>
+            <HelpTooltip tooltipKey="flt_league" placement="left">
+              <span className="text-[#8b95a8] cursor-help">League</span>
+            </HelpTooltip>
+            <HelpTooltip tooltipKey="flt_league_refresh" placement="left">
+              <button
+                type="button"
+                onClick={onRefreshLeagues}
+                disabled={isRefreshingLeagues}
+                className="text-[10px] text-[#8b95a8] hover:text-[#e5e7eb] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-2.5 h-2.5 ${isRefreshingLeagues ? 'animate-spin' : ''}`}
+                />
+                <span>Refresh</span>
+              </button>
+            </HelpTooltip>
           </div>
 
           <div className="relative">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={leagueMenuOpen}
-              aria-label="Select PoE 2 League"
-              onClick={() => setLeagueMenuOpen((v) => !v)}
-              className="w-full rounded border border-[#2b3142] bg-[#0b0d11] hover:border-[#3c455c] px-2.5 py-1 text-xs text-[#e5e7eb] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+            <HelpTooltip
+              tooltipKey="flt_league"
+              placement="left"
+              className="block w-full"
+              disabled={leagueMenuOpen}
             >
-              <span className="truncate font-medium">{selectedLeague}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[#8b95a8] shrink-0 transition-transform ${
-                  leagueMenuOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={leagueMenuOpen}
+                aria-label="Select PoE 2 League"
+                onClick={() => setLeagueMenuOpen((v) => !v)}
+                className="w-full rounded border border-[#2b3142] bg-[#0b0d11] hover:border-[#3c455c] px-2.5 py-1 text-xs text-[#e5e7eb] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+              >
+                <span className="truncate font-medium">{selectedLeague}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#8b95a8] shrink-0 transition-transform ${
+                    leagueMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </HelpTooltip>
 
             {leagueMenuOpen && (
               <ul
@@ -428,7 +497,9 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         {/* Market Strategy */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#8b95a8]">Market Strategy</span>
+            <HelpTooltip tooltipKey="flt_strategy" placement="left">
+              <span className="text-[#8b95a8] cursor-help">Market Strategy</span>
+            </HelpTooltip>
             {isLiveAlvaOnlySnapshot && (
               <span
                 onMouseEnter={(e) =>
@@ -442,7 +513,11 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <HelpTooltip
+            tooltipKey="flt_strategy"
+            placement="left"
+            className="grid grid-cols-3 gap-1"
+          >
             {STRATEGY_OPTIONS.map((opt) => {
               const active = filters.marketStrategy === opt.id;
               return (
@@ -451,7 +526,10 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() =>
-                    onChangeFilters((prev) => ({ ...prev, marketStrategy: opt.id }))
+                    onChangeFilters((prev) => ({
+                      ...prev,
+                      marketStrategy: opt.id,
+                    }))
                   }
                   className={`py-1 px-1 rounded border text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     active
@@ -463,13 +541,21 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 </button>
               );
             })}
-          </div>
+          </HelpTooltip>
         </div>
 
         {/* Sort Order */}
         <div className="space-y-1">
-          <div className="text-[11px] text-[#8b95a8]">Sort Order</div>
-          <div className="grid grid-cols-3 gap-1">
+          <HelpTooltip tooltipKey="flt_sort_order" placement="left">
+            <div className="text-[11px] text-[#8b95a8] cursor-help">
+              Sort Order
+            </div>
+          </HelpTooltip>
+          <HelpTooltip
+            tooltipKey="flt_sort_order"
+            placement="left"
+            className="grid grid-cols-3 gap-1"
+          >
             {SORT_OPTIONS.map((opt) => {
               const active = filters.sortField === opt.id;
               return (
@@ -494,15 +580,19 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 </button>
               );
             })}
-          </div>
+          </HelpTooltip>
         </div>
 
         {/* Compact 2-Column Numeric Grid */}
         <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
+          <HelpTooltip
+            tooltipKey="flt_min_liq"
+            placement="left"
+            className="block space-y-1"
+          >
             <label
               htmlFor="filter-min-liq"
-              className="block text-[11px] text-[#8b95a8] truncate"
+              className="block text-[11px] text-[#8b95a8] truncate cursor-help"
             >
               Min Liq. (Ex/h)
             </label>
@@ -514,11 +604,15 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               onChange={(e) => handleMinLiqInput(e.target.value)}
               className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 text-xs num text-[#e5e7eb] focus:border-[#d99a38] focus:outline-none"
             />
-          </div>
-          <div className="space-y-1">
+          </HelpTooltip>
+          <HelpTooltip
+            tooltipKey="flt_max_gold"
+            placement="left"
+            className="block space-y-1"
+          >
             <label
               htmlFor="filter-max-gold"
-              className="block text-[11px] text-[#8b95a8] truncate"
+              className="block text-[11px] text-[#8b95a8] truncate cursor-help"
             >
               Max Gold
             </label>
@@ -531,95 +625,117 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               placeholder="Any"
               className="w-full rounded border border-[#2b3142] bg-[#0b0d11] px-2 py-0.5 text-xs num text-[#e5e7eb] placeholder:text-[#525c70] focus:border-[#d99a38] focus:outline-none"
             />
-          </div>
+          </HelpTooltip>
         </div>
 
         {/* Compact 2-Column Toggles */}
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={filters.profitableOnly}
-            onClick={() =>
-              onChangeFilters((prev) => ({
-                ...prev,
-                profitableOnly: !prev.profitableOnly,
-              }))
-            }
-            className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-              filters.profitableOnly
-                ? 'border-[#1a543a] bg-[#0d2219] text-[#4ade80]'
-                : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
-            }`}
+          <HelpTooltip
+            tooltipKey="flt_profitable_only"
+            placement="left"
+            className="block w-full"
           >
-            <span
-              className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+            <button
+              type="button"
+              role="switch"
+              aria-checked={filters.profitableOnly}
+              onClick={() =>
+                onChangeFilters((prev) => ({
+                  ...prev,
+                  profitableOnly: !prev.profitableOnly,
+                }))
+              }
+              className={`w-full px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 filters.profitableOnly
-                  ? 'border-[#4ade80] bg-[#166534] text-white'
-                  : 'border-[#374156] bg-[#0b0d11]'
+                  ? 'border-[#1a543a] bg-[#0d2219] text-[#4ade80]'
+                  : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
               }`}
             >
-              {filters.profitableOnly && <Check className="w-2.5 h-2.5" />}
-            </span>
-            <span className="truncate">Profitable Only</span>
-          </button>
+              <span
+                className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+                  filters.profitableOnly
+                    ? 'border-[#4ade80] bg-[#166534] text-white'
+                    : 'border-[#374156] bg-[#0b0d11]'
+                }`}
+              >
+                {filters.profitableOnly && <Check className="w-2.5 h-2.5" />}
+              </span>
+              <span className="truncate">Profitable Only</span>
+            </button>
+          </HelpTooltip>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={filters.hideLiquidityWarnings}
-            onClick={() =>
-              onChangeFilters((prev) => ({
-                ...prev,
-                hideLiquidityWarnings: !prev.hideLiquidityWarnings,
-              }))
-            }
-            className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-              filters.hideLiquidityWarnings
-                ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
-                : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
-            }`}
+          <HelpTooltip
+            tooltipKey="flt_hide_liq_warn"
+            placement="left"
+            className="block w-full"
           >
-            <span
-              className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+            <button
+              type="button"
+              role="switch"
+              aria-checked={filters.hideLiquidityWarnings}
+              onClick={() =>
+                onChangeFilters((prev) => ({
+                  ...prev,
+                  hideLiquidityWarnings: !prev.hideLiquidityWarnings,
+                }))
+              }
+              className={`w-full px-2 py-1 rounded border text-[11px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 filters.hideLiquidityWarnings
-                  ? 'border-[#e8b04b] bg-[#854d0e] text-white'
-                  : 'border-[#374156] bg-[#0b0d11]'
+                  ? 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
+                  : 'border-[#232836] bg-[#161a23] text-[#8b95a8] hover:text-[#e5e7eb]'
               }`}
             >
-              {filters.hideLiquidityWarnings && <Check className="w-2.5 h-2.5" />}
-            </span>
-            <span className="truncate">Hide Liq. Warn</span>
-          </button>
+              <span
+                className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center shrink-0 ${
+                  filters.hideLiquidityWarnings
+                    ? 'border-[#e8b04b] bg-[#854d0e] text-white'
+                    : 'border-[#374156] bg-[#0b0d11]'
+                }`}
+              >
+                {filters.hideLiquidityWarnings && (
+                  <Check className="w-2.5 h-2.5" />
+                )}
+              </span>
+              <span className="truncate">Hide Liq. Warn</span>
+            </button>
+          </HelpTooltip>
         </div>
 
         {/* Item Categories 2-Column Fixed-Width Grid */}
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#8b95a8]">
-              Item Categories{' '}
-              <span className="num text-[#647084]">
-                ({activeCategoryCount}/{ALL_CATEGORIES.length})
+            <HelpTooltip tooltipKey="flt_categories" placement="left">
+              <span className="text-[#8b95a8] cursor-help">
+                Item Categories{' '}
+                <span className="num text-[#647084]">
+                  ({activeCategoryCount}/{ALL_CATEGORIES.length})
+                </span>
               </span>
-            </span>
-            <div className="flex items-center gap-2 text-[10px]">
-              <button
-                type="button"
-                onClick={() => setAllCategories(true)}
-                className="text-[#8b95a8] hover:text-[#e8b04b] cursor-pointer"
-              >
-                All
-              </button>
-              <button
-                type="button"
-                onClick={() => setAllCategories(false)}
-                className="text-[#8b95a8] hover:text-[#f87171] cursor-pointer"
-              >
-                None
-              </button>
-            </div>
+            </HelpTooltip>
+            <HelpTooltip tooltipKey="flt_categories_all_none" placement="left">
+              <div className="flex items-center gap-2 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setAllCategories(true)}
+                  className="text-[#8b95a8] hover:text-[#e8b04b] cursor-pointer"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllCategories(false)}
+                  className="text-[#8b95a8] hover:text-[#f87171] cursor-pointer"
+                >
+                  None
+                </button>
+              </div>
+            </HelpTooltip>
           </div>
-          <div className="grid grid-cols-2 gap-1">
+          <HelpTooltip
+            tooltipKey="flt_categories"
+            placement="left"
+            className="grid grid-cols-2 gap-1"
+          >
             {ALL_CATEGORIES.map((cat) => {
               const active = filters.enabledCategories[cat];
               return (
@@ -643,30 +759,36 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                 </button>
               );
             })}
-          </div>
+          </HelpTooltip>
         </div>
 
         {/* Pinned Bottom 1-Line Collapsed Bar: Graph / Payload Preview */}
         <div className="mt-auto pt-1.5 border-t border-[#1f2430]">
-          <button
-            type="button"
-            onClick={() => setPayloadExpanded((v) => !v)}
-            aria-expanded={payloadExpanded}
-            className="w-full py-1 px-1.5 rounded hover:bg-[#161a23] flex items-center justify-between text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] transition-colors cursor-pointer"
+          <HelpTooltip
+            tooltipKey="flt_payload_preview"
+            placement="left"
+            className="block w-full"
           >
-            <span className="flex items-center gap-1.5 truncate">
-              {payloadExpanded ? (
-                <ChevronDown className="w-3.5 h-3.5 text-[#647084] shrink-0" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-[#647084] shrink-0" />
-              )}
-              <Code2 className="w-3.5 h-3.5 text-[#647084] shrink-0" />
-              <span className="truncate">Graph / Payload Preview</span>
-            </span>
-            <span className="num text-[10px] text-[#647084] shrink-0">
-              {diagnostics.eligibleEdges}/{diagnostics.totalEdges} e
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setPayloadExpanded((v) => !v)}
+              aria-expanded={payloadExpanded}
+              className="w-full py-1 px-1.5 rounded hover:bg-[#161a23] flex items-center justify-between text-[11px] text-[#8b95a8] hover:text-[#e5e7eb] transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                {payloadExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+                )}
+                <Code2 className="w-3.5 h-3.5 text-[#647084] shrink-0" />
+                <span className="truncate">Graph / Payload Preview</span>
+              </span>
+              <span className="num text-[10px] text-[#647084] shrink-0">
+                {diagnostics.eligibleEdges}/{diagnostics.totalEdges} e
+              </span>
+            </button>
+          </HelpTooltip>
 
           {payloadExpanded && (
             <pre className="mt-1.5 max-h-36 overflow-auto rounded border border-[#232836] bg-[#0b0d11] p-2 text-[10px] num text-[#94a3b8] leading-relaxed">
@@ -676,17 +798,11 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
       </section>
 
-      <FloatingTooltip anchorRect={limitTipRect} placement="left" maxWidth={230}>
-        <div className="text-[11px] text-[#cbd5e1]">
-          <span className="font-semibold text-[#e8b04b]">Limit (Maker) Mode</span>{' '}
-          scans bid/ask orderbook spreads. Scheduled for a future stage.
-        </div>
-      </FloatingTooltip>
-
       <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={240}>
         <div className="text-[11px] text-[#cbd5e1] leading-relaxed">
           Live <span className="font-semibold text-[#56c8e0]">TRADE</span> prices
-          coming in Stage 3 — Hybrid currently evaluates live{' '}
+          can be tested per-step inside the Chain Calculator — Hybrid currently
+          evaluates live{' '}
           <span className="font-semibold text-[#e8b04b]">ALVA</span> loops.
         </div>
       </FloatingTooltip>

@@ -240,6 +240,11 @@ export default function App() {
     [snapshot.items]
   );
 
+  const divineRefPriceEx = useMemo(() => {
+    const div = graphIndex.itemMap.get('divine');
+    return div && div.refPriceEx > 0 ? div.refPriceEx : 350;
+  }, [graphIndex]);
+
   const pinnedSet = useMemo(() => new Set(pinnedLoopKeys), [pinnedLoopKeys]);
 
   // Phase A + B: Fast DFS scan & exact integer simulation
@@ -822,6 +827,9 @@ export default function App() {
 
           <OpportunityTable
             loops={scanResult.loops}
+            diagnostics={scanResult.diagnostics}
+            filters={filters}
+            divineRefPriceEx={divineRefPriceEx}
             selectedLoopKey={selectedLoopKey}
             pinnedSet={pinnedSet}
             loopOverridesMap={loopOverridesMap}
@@ -832,6 +840,18 @@ export default function App() {
             onSelectLoop={(key) => setSelectedLoopKey(key)}
             onTogglePin={handleTogglePin}
             onResetFilters={handleResetFilters}
+            onQuickFixBudget={(budgetEx) => {
+              handleChangeFilters((prev) => ({ ...prev, budgetEx }));
+              notify(`Budget updated to ${budgetEx.toLocaleString('en-US')} Ex`, 'info');
+            }}
+            onQuickFixMinLiq={(minHourlyVolumeEx) => {
+              handleChangeFilters((prev) => ({ ...prev, minHourlyVolumeEx }));
+              notify(`Min Liq. lowered to ${minHourlyVolumeEx} Ex/h`, 'info');
+            }}
+            onQuickClearMaxGold={() => {
+              handleChangeFilters((prev) => ({ ...prev, maxGold: null }));
+              notify('Cleared Max Gold limit', 'info');
+            }}
           />
         </main>
 
@@ -897,6 +917,7 @@ export default function App() {
         onSelectLeague={handleSelectLeague}
         onRefreshLeagues={handleRefreshLeagues}
         isLiveAlvaOnlySnapshot={isLiveAlvaOnlySnapshot}
+        divineRefPriceEx={divineRefPriceEx}
       />
 
       {/* Slide-Over Chain Calculator Drawer */}

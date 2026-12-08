@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { PresetStore, SavedPreset } from '../types/market';
 import { FloatingTooltip } from './FloatingTooltip';
+import { HelpTooltip } from './HelpTooltip';
 
 interface LeftPresetsSidebarProps {
   collapsed: boolean;
@@ -98,15 +99,16 @@ export const LeftPresetsSidebar: React.FC<LeftPresetsSidebarProps> = ({
         <span className="text-[15px] font-bold tracking-[0.07em] text-[#f3f4f6] uppercase whitespace-nowrap">
           EXILEFLIP
         </span>
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          aria-label="Collapse sidebar"
-          title="Collapse sidebar"
-          className="p-1 rounded border border-[#232836] bg-[#12151c] text-[#8b95a8] hover:text-[#e5e7eb] hover:border-[#374156] transition-colors cursor-pointer"
-        >
-          <PanelLeftClose className="w-3.5 h-3.5" />
-        </button>
+        <HelpTooltip tooltipKey="left_collapse_sidebar" placement="right">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label="Collapse sidebar"
+            className="p-1 rounded border border-[#232836] bg-[#12151c] text-[#8b95a8] hover:text-[#e5e7eb] hover:border-[#374156] transition-colors cursor-pointer"
+          >
+            <PanelLeftClose className="w-3.5 h-3.5" />
+          </button>
+        </HelpTooltip>
       </div>
 
       {/* Saved Presets Header + CTA */}
@@ -115,15 +117,16 @@ export const LeftPresetsSidebar: React.FC<LeftPresetsSidebarProps> = ({
           <span className="text-[11px] font-bold tracking-[0.08em] text-[#d99a38] uppercase">
             SAVED PRESETS
           </span>
-          <button
-            type="button"
-            onClick={() => setCreatingFolder((v) => !v)}
-            aria-label="Create preset folder"
-            title="New Folder"
-            className="p-1 rounded text-[#8b95a8] hover:text-[#e5e7eb] hover:bg-[#161a23] transition-colors cursor-pointer"
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-          </button>
+          <HelpTooltip tooltipKey="left_new_folder" placement="right">
+            <button
+              type="button"
+              onClick={() => setCreatingFolder((v) => !v)}
+              aria-label="Create preset folder"
+              className="p-1 rounded text-[#8b95a8] hover:text-[#e5e7eb] hover:bg-[#161a23] transition-colors cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+            </button>
+          </HelpTooltip>
         </div>
 
         {creatingFolder && (
@@ -147,14 +150,20 @@ export const LeftPresetsSidebar: React.FC<LeftPresetsSidebarProps> = ({
           </form>
         )}
 
-        <button
-          type="button"
-          onClick={() => onOpenSavePresetModal()}
-          className="mt-2.5 w-full py-1.5 px-2.5 rounded border border-[#6e4e1c] bg-[#1a160e] text-[#e8b04b] text-xs font-medium hover:bg-[#241d11] hover:border-[#9e7028] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+        <HelpTooltip
+          tooltipKey="left_save_current"
+          placement="right"
+          className="block mt-2.5 w-full"
         >
-          <Save className="w-3.5 h-3.5" />
-          <span>Save Current Setup</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onOpenSavePresetModal()}
+            className="w-full py-1.5 px-2.5 rounded border border-[#6e4e1c] bg-[#1a160e] text-[#e8b04b] text-xs font-medium hover:bg-[#241d11] hover:border-[#9e7028] transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Save Current Setup</span>
+          </button>
+        </HelpTooltip>
       </div>
 
       {/* Folders & Presets List */}
@@ -279,22 +288,34 @@ export const LeftPresetsSidebar: React.FC<LeftPresetsSidebarProps> = ({
 
       {/* Pinned Footer: Export / Import JSON */}
       <div className="border-t border-[#1f2430] p-2.5 grid grid-cols-2 gap-1.5 shrink-0 bg-[#0d1015]">
-        <button
-          type="button"
-          onClick={onExportJson}
-          className="py-1.5 px-2 rounded border border-[#232836] bg-[#12151c] hover:bg-[#1a1f2b] hover:border-[#343c52] text-[11px] font-medium text-[#cbd5e1] flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+        <HelpTooltip
+          tooltipKey="left_export_json"
+          placement="right"
+          className="block w-full"
         >
-          <Download className="w-3 h-3 text-[#8b95a8]" />
-          <span>Export .json</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="py-1.5 px-2 rounded border border-[#232836] bg-[#12151c] hover:bg-[#1a1f2b] hover:border-[#343c52] text-[11px] font-medium text-[#cbd5e1] flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+          <button
+            type="button"
+            onClick={onExportJson}
+            className="w-full py-1.5 px-2 rounded border border-[#232836] bg-[#12151c] hover:bg-[#1a1f2b] hover:border-[#343c52] text-[11px] font-medium text-[#cbd5e1] flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Download className="w-3 h-3 text-[#8b95a8]" />
+            <span>Export .json</span>
+          </button>
+        </HelpTooltip>
+        <HelpTooltip
+          tooltipKey="left_import_json"
+          placement="right"
+          className="block w-full"
         >
-          <Upload className="w-3 h-3 text-[#8b95a8]" />
-          <span>Import .json</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full py-1.5 px-2 rounded border border-[#232836] bg-[#12151c] hover:bg-[#1a1f2b] hover:border-[#343c52] text-[11px] font-medium text-[#cbd5e1] flex items-center justify-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+          >
+            <Upload className="w-3 h-3 text-[#8b95a8]" />
+            <span>Import .json</span>
+          </button>
+        </HelpTooltip>
         <input
           ref={fileInputRef}
           type="file"

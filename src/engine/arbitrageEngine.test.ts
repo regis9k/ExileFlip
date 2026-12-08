@@ -237,3 +237,102 @@ test('pruneMatchingOverrides removes overrides matching original snapshot/defaul
   assert.equal(withCustomGold, undefined);
 });
 
+test('per-step ALVA <-> TRADE market override updates gold to 0g and pruneMatchingOverrides clears when switched back', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // Pick a pure ALVA loop (both steps ALVA)
+  const alvaScan = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    marketStrategy: 'ALVA_ONLY',
+  });
+  assert.ok(alvaScan.loops.length > 0);
+  const baseLoop = alvaScan.loops[0];
+  assert.equal(baseLoop.tradeStepCount, 0);
+  assert.ok(baseLoop.totalGold > 0);
+
+  // Switch Step 0 from ALVA -> TRADE
+  const switched = simulateLoop({
+    edges: baseLoop.edges,
+    itemMap: graph.itemMap,
+    budgetUnits: baseLoop.budgetUnits,
+    overrides: {
+      steps: {
+        0: { market: 'TRADE' },
+      },
+    },
+  });
+
+  assert.equal(switched.steps[0].effectiveMarket, 'TRADE');
+  assert.equal(switched.steps[0].isMarketModified, true);
+  assert.equal(switched.steps[0].stepGold, 0);
+  assert.equal(switched.steps[0].effectiveGoldFeePerUnit, 0);
+  assert.equal(switched.tradeStepCount, 1);
+  assert.ok(switched.totalGold < baseLoop.totalGold);
+
+  // Switch all ALVA steps to TRADE -> totalGold becomes 0
+  const allTradeSteps: Record<number, { market: 'TRADE' }> = {};
+  baseLoop.edges.forEach((_, idx) => {
+    allTradeSteps[idx] = { market: 'TRADE' };
+  });
+  const allTrade = simulateLoop({
+    edges: baseLoop.edges,
+    itemMap: graph.itemMap,
+    budgetUnits: baseLoop.budgetUnits,
+    overrides: { steps: allTradeSteps },
+  });
+  assert.equal(allTrade.totalGold, 0);
+  assert.equal(allTrade.profitPer1kGold, null);
+
+  // Switching back to original market ('ALVA') prunes override completely
+  const prunedBack = pruneMatchingOverrides(
+    { steps: { 0: { market: 'ALVA' } } },
+    baseLoop.edges,
+    graph.itemMap,
+    baseLoop.budgetUnits
+  );
+  assert.equal(prunedBack, undefined);
+
+  // Keeping modified market ('TRADE') preserves override
+  const prunedDiff = pruneMatchingOverrides(
+    { steps: { 0: { market: 'TRADE' } } },
+    baseLoop.edges,
+    graph.itemMap,
+    baseLoop.budgetUnits
+  );
+  assert.deepEqual(prunedDiff, { steps: { 0: { market: 'TRADE' } } });
+});
+
+test('empty-state diagnostics report blocked Divine budget, hiddenByMinLiqCount, and hiddenByMaxGoldCount accurately', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // 1. Divine-only with budget below 1 Divine
+  const divBlocked = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    selectedBaseCurrencies: ['divine'],
+    budgetEx: 50,
+  });
+  assert.equal(divBlocked.loops.length, 0);
+  assert.ok((divBlocked.diagnostics.blockedByBudgetCount ?? 0) >= 1);
+  assert.deepEqual(divBlocked.diagnostics.blockedBaseCurrencyIds, ['divine']);
+
+  // 2. Very strict Max Gold hides loops and reports hiddenByMaxGoldCount > 0
+  const maxGoldBlocked = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    marketStrategy: 'ALVA_ONLY',
+    maxGold: 10,
+  });
+  assert.equal(maxGoldBlocked.loops.length, 0);
+  assert.ok((maxGoldBlocked.diagnostics.hiddenByMaxGoldCount ?? 0) > 0);
+
+  // 3. Extremely high Min Liq hides loops and fallback probe reports hiddenByMinLiqCount > 0
+  const minLiqBlocked = scanArbitrageLoops(graph, {
+    ...DEFAULT_FILTERS,
+    minHourlyVolumeEx: 999999,
+  });
+  assert.equal(minLiqBlocked.loops.length, 0);
+  assert.ok((minLiqBlocked.diagnostics.hiddenByMinLiqCount ?? 0) > 0);
+});
+
+

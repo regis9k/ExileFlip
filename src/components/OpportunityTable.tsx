@@ -1,8 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, RotateCcw, SearchX } from 'lucide-react';
 import type {
+  EngineDiagnostics,
   LoopOverrides,
   LoopSimulationResult,
+  RadarFilters,
   SortDirection,
   SortField,
 } from '../types/market';
@@ -12,6 +14,7 @@ import {
   formatSignedInt,
 } from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
+import { HelpTooltip } from './HelpTooltip';
 import {
   OpportunityRow,
   type NormalizedMetricKind,
@@ -19,6 +22,9 @@ import {
 
 interface OpportunityTableProps {
   loops: LoopSimulationResult[];
+  diagnostics: EngineDiagnostics;
+  filters: RadarFilters;
+  divineRefPriceEx: number;
   selectedLoopKey: string | null;
   pinnedSet: Set<string>;
   loopOverridesMap: Record<string, LoopOverrides>;
@@ -29,10 +35,16 @@ interface OpportunityTableProps {
   onSelectLoop: (loopKey: string) => void;
   onTogglePin: (loopKey: string) => void;
   onResetFilters: () => void;
+  onQuickFixBudget: (budgetEx: number) => void;
+  onQuickFixMinLiq: (minLiq: number) => void;
+  onQuickClearMaxGold: () => void;
 }
 
 export const OpportunityTable: React.FC<OpportunityTableProps> = ({
   loops,
+  diagnostics,
+  filters,
+  divineRefPriceEx,
   selectedLoopKey,
   pinnedSet,
   loopOverridesMap,
@@ -43,6 +55,9 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
   onSelectLoop,
   onTogglePin,
   onResetFilters,
+  onQuickFixBudget,
+  onQuickFixMinLiq,
+  onQuickClearMaxGold,
 }) => {
   const [liqTip, setLiqTip] = useState<{
     loop: LoopSimulationResult;
@@ -123,85 +138,202 @@ export const OpportunityTable: React.FC<OpportunityTableProps> = ({
           ))}
         </div>
       ) : loops.length === 0 ? (
-        /* Empty State */
-        <div className="py-12 px-6 text-center flex flex-col items-center gap-2.5">
-          <div className="w-9 h-9 rounded-md border border-[#232836] bg-[#161a23] flex items-center justify-center text-[#647084]">
-            <SearchX className="w-4 h-4" />
-          </div>
-          <div className="text-sm font-medium text-[#e5e7eb]">
-            No arbitrage loops match your current filters
-          </div>
-          <p className="text-xs text-[#8b95a8] max-w-md">
-            Try increasing your Budget, lowering Min Liq. (Ex/h), enabling more Item Categories or Base Currencies, or switching Market Strategy to Hybrid / Any.
-          </p>
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="mt-1 px-3 py-1.5 rounded border border-[#6e4e1c] bg-[#1a160e] hover:bg-[#241d11] text-[#e8b04b] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Filters to Default</span>
-          </button>
-        </div>
+        /* Smart Actionable Empty State */
+        (() => {
+          const divineSelected = filters.selectedBaseCurrencies.includes('divine');
+          const divineBlocked =
+            divineSelected &&
+            divineRefPriceEx > 0 &&
+            filters.budgetEx < divineRefPriceEx;
+          const twoDivEx = Math.max(100, Math.ceil(2 * divineRefPriceEx));
+          const hiddenByMinLiq = diagnostics.hiddenByMinLiqCount ?? 0;
+          const hiddenByMaxGold = diagnostics.hiddenByMaxGoldCount ?? 0;
+          const blockedByBudget = diagnostics.blockedByBudgetCount ?? 0;
+          const hiddenByLiqWarn = diagnostics.hiddenByLiqWarnCount ?? 0;
+
+          const hints: Array<{
+            id: string;
+            message: string;
+            actionLabel?: string;
+            onAction?: () => void;
+          }> = [];
+
+          if (divineBlocked) {
+            hints.push({
+              id: 'divine-budget',
+              message: `Current budget (${formatInt(filters.budgetEx)} Ex) is below 1 Divine (${formatInt(Math.round(divineRefPriceEx))} Ex) — Divine loops are blocked.`,
+              actionLabel: `Set Budget to 2 Div (~${formatInt(twoDivEx)} Ex)`,
+              onAction: () => onQuickFixBudget(twoDivEx),
+            });
+          } else if (blockedByBudget > 0) {
+            const suggestedBudget = Math.max(
+              300,
+              Math.ceil(filters.budgetEx * 2 || twoDivEx)
+            );
+            hints.push({
+              id: 'generic-budget',
+              message: `${blockedByBudget} candidate ${blockedByBudget === 1 ? 'loop was' : 'loops were'} blocked by integer flooring at your current budget (${formatInt(filters.budgetEx)} Ex).`,
+              actionLabel: `Raise Budget to ${formatInt(suggestedBudget)} Ex`,
+              onAction: () => onQuickFixBudget(suggestedBudget),
+            });
+          }
+
+          if (hiddenByMinLiq > 0 && filters.minHourlyVolumeEx > 10) {
+            hints.push({
+              id: 'min-liq',
+              message: `${hiddenByMinLiq} profitable ${hiddenByMinLiq === 1 ? 'loop' : 'loops'} hidden by Min Liq. (${formatInt(filters.minHourlyVolumeEx)} Ex/h).`,
+              actionLabel: 'Lower Min Liq to 10',
+              onAction: () => onQuickFixMinLiq(10),
+            });
+          }
+
+          if (hiddenByMaxGold > 0 && filters.maxGold !== null) {
+            hints.push({
+              id: 'max-gold',
+              message: `${hiddenByMaxGold} ${hiddenByMaxGold === 1 ? 'loop' : 'loops'} hidden by Max Gold limit (${formatInt(filters.maxGold)}g).`,
+              actionLabel: 'Clear Max Gold',
+              onAction: onQuickClearMaxGold,
+            });
+          }
+
+          if (hiddenByLiqWarn > 0 && filters.hideLiquidityWarnings) {
+            hints.push({
+              id: 'liq-warn',
+              message: `${hiddenByLiqWarn} profitable ${hiddenByLiqWarn === 1 ? 'loop' : 'loops'} hidden by Hide Liq. Warn (budget > 20% hourly flow).`,
+            });
+          }
+
+          return (
+            <div
+              data-testid="empty-state-diagnostics"
+              className="py-10 px-6 text-center flex flex-col items-center gap-3"
+            >
+              <div className="w-9 h-9 rounded-md border border-[#232836] bg-[#161a23] flex items-center justify-center text-[#647084]">
+                <SearchX className="w-4 h-4" />
+              </div>
+              <div className="text-sm font-medium text-[#e5e7eb]">
+                No arbitrage loops match your current filters
+              </div>
+
+              {hints.length > 0 ? (
+                <div className="w-full max-w-xl space-y-2 text-left">
+                  {hints.map((hint) => (
+                    <div
+                      key={hint.id}
+                      className="rounded border border-[#262d3d] bg-[#141822] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span className="text-xs text-[#cbd5e1] leading-snug">
+                        {hint.message}
+                      </span>
+                      {hint.actionLabel && hint.onAction && (
+                        <button
+                          type="button"
+                          onClick={hint.onAction}
+                          className="px-2.5 py-1 rounded border border-[#1d5869] bg-[#0e2229] hover:bg-[#13303a] text-[#7dd3fc] text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                        >
+                          {hint.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#8b95a8] max-w-md">
+                  Try increasing your Budget, lowering Min Liq. (Ex/h), enabling
+                  more Item Categories or Base Currencies, or switching Market
+                  Strategy to Hybrid / Any.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="mt-1 px-3 py-1.5 rounded border border-[#6e4e1c] bg-[#1a160e] hover:bg-[#241d11] text-[#e8b04b] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Filters to Default</span>
+              </button>
+            </div>
+          );
+        })()
       ) : (
         /* Populated Table */
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-[#232836] bg-[#0f1218] text-[11px] font-semibold text-[#8b95a8]">
-                <th className="py-2 pl-3.5 pr-2 whitespace-nowrap">Route</th>
-                <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  Budget Used
+                <th className="py-2 pl-3.5 pr-2 whitespace-nowrap">
+                  <HelpTooltip tooltipKey="col_route" placement="bottom">
+                    <span className="cursor-help">Route</span>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onChangeSort('netProfit')}
-                    className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
-                  >
-                    <span>Net Profit</span>
-                    {renderSortIcon('netProfit')}
-                  </button>
+                  <HelpTooltip tooltipKey="col_budget_used" placement="bottom">
+                    <span className="cursor-help">Budget Used</span>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onChangeSort('realRoiPct')}
-                    className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
-                  >
-                    <span>ROI %</span>
-                    {renderSortIcon('realRoiPct')}
-                  </button>
+                  <HelpTooltip tooltipKey="col_net_profit" placement="bottom">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSort('netProfit')}
+                      className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                    >
+                      <span>Net Profit</span>
+                      {renderSortIcon('netProfit')}
+                    </button>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onChangeSort('totalGold')}
-                    className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
-                  >
-                    <span>Gold Cost</span>
-                    {renderSortIcon('totalGold')}
-                  </button>
+                  <HelpTooltip tooltipKey="col_roi" placement="bottom">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSort('realRoiPct')}
+                      className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                    >
+                      <span>ROI %</span>
+                      {renderSortIcon('realRoiPct')}
+                    </button>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onChangeSort('profitPer1kGold')}
-                    className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
-                  >
-                    <span>Profit / 1k Gold</span>
-                    {renderSortIcon('profitPer1kGold')}
-                  </button>
+                  <HelpTooltip tooltipKey="col_gold_cost" placement="bottom">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSort('totalGold')}
+                      className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                    >
+                      <span>Gold Cost</span>
+                      {renderSortIcon('totalGold')}
+                    </button>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => onChangeSort('bottleneckVolumeEx')}
-                    className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                  <HelpTooltip
+                    tooltipKey="col_profit_per_1k_gold"
+                    placement="bottom"
                   >
-                    <span>Liquidity</span>
-                    {renderSortIcon('bottleneckVolumeEx')}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSort('profitPer1kGold')}
+                      className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                    >
+                      <span>Profit / 1k Gold</span>
+                      {renderSortIcon('profitPer1kGold')}
+                    </button>
+                  </HelpTooltip>
+                </th>
+                <th className="py-2 px-2.5 text-right whitespace-nowrap">
+                  <HelpTooltip tooltipKey="col_liquidity" placement="bottom">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSort('bottleneckVolumeEx')}
+                      className="inline-flex items-center gap-1 hover:text-[#e5e7eb] cursor-pointer"
+                    >
+                      <span>Liquidity</span>
+                      {renderSortIcon('bottleneckVolumeEx')}
+                    </button>
+                  </HelpTooltip>
                 </th>
                 <th className="py-2 pl-1 pr-3 w-[36px]" aria-label="Pin" />
               </tr>

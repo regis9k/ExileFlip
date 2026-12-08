@@ -9,6 +9,7 @@ import {
   formatSignedInt,
   formatVolumeEx,
 } from '../utils/formatters';
+import { ItemIcon } from './ItemIcon';
 
 export type NormalizedMetricKind = 'netProfit' | 'profitPer1kGold';
 
@@ -65,31 +66,35 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
         {/* Route Visual Chain */}
         <td className="py-2.5 pl-3.5 pr-2 align-middle">
           <div className="flex flex-wrap items-center gap-1 text-xs leading-snug">
-            <span className="font-semibold text-[#f3f4f6] whitespace-nowrap">
-              {loop.startItem.shortName}
+            <span className="inline-flex items-center gap-1 font-semibold text-[#f3f4f6] whitespace-nowrap">
+              <ItemIcon item={loop.startItem} />
+              <span>{loop.startItem.shortName}</span>
             </span>
             {loop.steps.map((step) => (
               <React.Fragment key={step.stepIndex}>
                 <ArrowRight className="w-3 h-3 text-[#4b5568] shrink-0" />
                 <span
                   className={`inline-flex items-center justify-center w-[42px] py-0.5 rounded text-[9px] font-bold tracking-wider border shrink-0 ${
-                    step.edge.market === 'ALVA'
+                    step.effectiveMarket === 'ALVA'
                       ? 'bg-[#241c0e] border-[#6e4e1c] text-[#e8b04b]'
                       : 'bg-[#0e2229] border-[#1d5869] text-[#56c8e0]'
                   }`}
                 >
-                  {step.edge.market}
+                  {step.effectiveMarket}
                 </span>
                 <span
-                  className={`whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap ${
                     step.stepIndex === loop.steps.length - 1
                       ? 'font-semibold text-[#f3f4f6]'
                       : 'text-[#cbd5e1]'
                   }`}
                 >
-                  {step.stepIndex === loop.steps.length - 1
-                    ? step.toItem.shortName
-                    : step.toItem.name}
+                  <ItemIcon item={step.toItem} />
+                  <span>
+                    {step.stepIndex === loop.steps.length - 1
+                      ? step.toItem.shortName
+                      : step.toItem.name}
+                  </span>
                 </span>
               </React.Fragment>
             ))}

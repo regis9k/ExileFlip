@@ -7,6 +7,7 @@ import {
   decimalToRatio,
   inferCategory,
   mergeUpstreamRecords,
+  normalizeItemImageUrl,
   orientRateWithSanityCheck,
   parsePoeNinjaCategory,
   parsePoeNinjaDetailsPairs,
@@ -549,3 +550,71 @@ test('trade-link server helpers parse static tags, resolve exchange tags, build 
   assert.equal(offers[0].priceCurrency, 'divine');
   assert.equal(offers[0].stock, 1200);
 });
+
+test('normalizeItemImageUrl and poe.ninja parser capture and normalize relative /gen/image/ icon paths', () => {
+  assert.equal(
+    normalizeItemImageUrl('/gen/image/WzI1LDE0LHsiZiI6IiJ9XQ/exalted.png'),
+    'https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IiJ9XQ/exalted.png'
+  );
+  assert.equal(
+    normalizeItemImageUrl('https://web.poecdn.com/image/divine.png'),
+    'https://web.poecdn.com/image/divine.png'
+  );
+  assert.equal(
+    normalizeItemImageUrl('//web.poecdn.com/image/chaos.png'),
+    'https://web.poecdn.com/image/chaos.png'
+  );
+  assert.equal(normalizeItemImageUrl(''), undefined);
+  assert.equal(normalizeItemImageUrl('javascript:alert(1)'), undefined);
+
+  const payload = {
+    core: {
+      primary: 'divine',
+      rates: { exalted: 360 },
+      items: [
+        {
+          id: 'divine',
+          name: 'Divine Orb',
+          detailsId: 'divine-orb',
+          image: '/gen/image/divine.png',
+        },
+        {
+          id: 'exalted',
+          name: 'Exalted Orb',
+          detailsId: 'exalted-orb',
+          image: '/gen/image/exalted.png',
+        },
+      ],
+    },
+    items: [
+      {
+        id: 'chaos',
+        name: 'Chaos Orb',
+        detailsId: 'chaos-orb',
+        image: '/gen/image/chaos.png',
+      },
+    ],
+    lines: [
+      { id: 'exalted', primaryValue: 1 / 360, volumePrimaryValue: 120 },
+      { id: 'chaos', primaryValue: 0.1, volumePrimaryValue: 48 },
+    ],
+  };
+
+  const parsed = parsePoeNinjaCategory(payload, 'currency', 'Currency');
+  const graph = buildLiveGraph(parsed, '2026-12-08T10:00:00.000Z');
+  const itemMap = new Map(graph.items.map((i) => [i.id, i]));
+
+  assert.equal(
+    itemMap.get('divine')?.image,
+    'https://web.poecdn.com/gen/image/divine.png'
+  );
+  assert.equal(
+    itemMap.get('exalted')?.image,
+    'https://web.poecdn.com/gen/image/exalted.png'
+  );
+  assert.equal(
+    itemMap.get('chaos')?.image,
+    'https://web.poecdn.com/gen/image/chaos.png'
+  );
+});
+

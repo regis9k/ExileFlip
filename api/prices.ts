@@ -34,7 +34,7 @@ export interface MarketSnapshotResponse {
   diagnostics: MarketDiagnostics;
 }
 
-const USER_AGENT = 'ExileFlip/1.004 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.005 (PoE2 Arbitrage Radar)';
 const REQUEST_TIMEOUT_MS = 8000;
 const DETAILS_TIMEOUT_MS = 4000;
 const PROBE_TIMEOUT_MS = 5000;
@@ -384,12 +384,23 @@ export function orientRateWithSanityCheck(
   return bestRate;
 }
 
+export function normalizeItemImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+  if (trimmed.startsWith('/')) return `https://web.poecdn.com${trimmed}`;
+  return undefined;
+}
+
 export interface ParsedUpstreamRecord {
   id: string;
   name: string;
   poeNinjaId?: string;
   detailsId?: string;
   overviewType?: string;
+  image?: string;
   category: ItemCategory;
   refPriceEx: number;
   hourlyVolumeEx: number;
@@ -425,12 +436,16 @@ interface RawNinjaLine {
   receive?: { value?: number; count?: number; listing_count?: number };
   pay?: { value?: number; count?: number; listing_count?: number };
   detailsId?: string;
+  image?: string;
+  icon?: string;
 }
 
 interface RawNinjaItemMeta {
   id?: string;
   name?: string;
   detailsId?: string;
+  image?: string;
+  icon?: string;
 }
 
 interface RawNinjaPayload {
@@ -471,15 +486,20 @@ export function parsePoeNinjaCategory(
   const lines = Array.isArray(data.lines) ? data.lines : [];
   if (lines.length === 0) return [];
 
-  const metaById = new Map<string, { name?: string; detailsId?: string }>();
+  const metaById = new Map<
+    string,
+    { name?: string; detailsId?: string; image?: string }
+  >();
   const registerMeta = (list?: RawNinjaItemMeta[]) => {
     if (!Array.isArray(list)) return;
     for (const it of list) {
       if (!it || typeof it.id !== 'string') continue;
       const prev = metaById.get(it.id) ?? {};
+      const img = normalizeItemImageUrl(it.image ?? it.icon);
       metaById.set(it.id, {
         name: typeof it.name === 'string' ? it.name : prev.name,
         detailsId: typeof it.detailsId === 'string' ? it.detailsId : prev.detailsId,
+        image: img ?? prev.image,
       });
     }
   };
@@ -581,6 +601,9 @@ export function parsePoeNinjaCategory(
           : Math.max(60, refPriceEx * 4);
     }
 
+    const image =
+      meta?.image ?? normalizeItemImageUrl(line.image ?? line.icon);
+
     seenIds.add(id);
     parsed.push({
       id,
@@ -588,6 +611,7 @@ export function parsePoeNinjaCategory(
       poeNinjaId,
       detailsId,
       overviewType,
+      ...(image ? { image } : {}),
       category,
       refPriceEx,
       hourlyVolumeEx: Math.max(1, Math.round(hourlyVolumeEx)),
@@ -611,6 +635,7 @@ export function parsePoeNinjaCategory(
         poeNinjaId: 'divine',
         detailsId: divMeta?.detailsId ?? 'divine-orb',
         overviewType: overviewType ?? 'Currency',
+        ...(divMeta?.image ? { image: divMeta.image } : {}),
         category: 'currency',
         refPriceEx: exPerPrimary,
         hourlyVolumeEx: Math.max(10_000, Math.round(maxLineVol)),
@@ -648,6 +673,9 @@ export function mergeUpstreamRecords(
         overviewType: preferIncomingMeta
           ? (rec.overviewType ?? existing.overviewType)
           : (existing.overviewType ?? rec.overviewType),
+        image: preferIncomingMeta
+          ? (rec.image ?? existing.image)
+          : (existing.image ?? rec.image),
         hourlyVolumeEx: Math.max(existing.hourlyVolumeEx, rec.hourlyVolumeEx),
         buyFromExRate: existing.buyFromExRate ?? rec.buyFromExRate,
         sellToExRate: existing.sellToExRate ?? rec.sellToExRate,
@@ -1208,6 +1236,7 @@ export function buildLiveGraph(
       ...(rec.poeNinjaId ? { poeNinjaId: rec.poeNinjaId } : {}),
       ...(rec.detailsId ? { detailsId: rec.detailsId } : {}),
       ...(rec.overviewType ? { overviewType: rec.overviewType } : {}),
+      ...(rec.image ? { image: rec.image } : {}),
     });
   }
 

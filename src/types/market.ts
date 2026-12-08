@@ -48,6 +48,7 @@ export interface Item {
   poeNinjaId?: string;
   detailsId?: string;
   overviewType?: string;
+  image?: string;
 }
 
 export interface MarketEdge {
@@ -170,6 +171,7 @@ export interface StepOverride {
   give?: number;
   get?: number;
   goldFeePerUnit?: number;
+  market?: MarketType;
 }
 
 export interface LoopOverrides {
@@ -182,6 +184,8 @@ export interface SimulatedStep {
   edge: MarketEdge;
   fromItem: Item;
   toItem: Item;
+  effectiveMarket: MarketType;
+  isMarketModified: boolean;
   effectiveGive: number;
   effectiveGet: number;
   isRateModified: boolean;
@@ -266,6 +270,12 @@ export interface EngineDiagnostics {
   cyclesFilteredOut: number;
   matchingLoops: number;
   calcTimeMs: number;
+  blockedByBudgetCount?: number;
+  blockedBaseCurrencyIds?: string[];
+  hiddenByMinLiqCount?: number;
+  hiddenByMaxGoldCount?: number;
+  hiddenByUnprofitableCount?: number;
+  hiddenByLiqWarnCount?: number;
 }
 
 export interface ScanResult {
