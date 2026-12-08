@@ -630,13 +630,16 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                     </HelpTooltip>
                   </div>
 
-                  {/* Sub-header: Snapshot Reference + Live Rate Delta Pill + Optional 1-Click Normalize Button */}
+                  {/* Sub-header: Snapshot Reference (Want : Have) + Live Rate Delta Pill + Optional 1-Click Normalize Button */}
                   <div className="flex items-center justify-between gap-2 min-h-[20px] text-[10px] text-[#647084]">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <HelpTooltip tooltipKey="calc_ratio" placement="left">
-                        <span className="num cursor-help whitespace-nowrap">
-                          Snapshot: {formatUnitValue(snapNorm.unitGive)} :{' '}
-                          {formatUnitValue(snapNorm.unitGet)}
+                        <span
+                          data-testid={`step-snapshot-ratio-${step.stepIndex}`}
+                          className="num cursor-help whitespace-nowrap"
+                        >
+                          Snapshot: {formatUnitValue(snapNorm.unitGet)} :{' '}
+                          {formatUnitValue(snapNorm.unitGive)}
                         </span>
                       </HelpTooltip>
                       {rateDeltaPct !== null && rateDeltaPct > 0.05 && (
@@ -670,64 +673,16 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                     )}
                   </div>
 
-                  {/* Unit-1 Editable Inputs (Give I Have : Get I Want) */}
+                  {/* Unit-1 Editable Inputs matching PoE 2 Alva 1:1 (Left: I Want / Get : Right: I Have / Give) */}
                   <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
-                    {/* Left: Give (I Have) */}
-                    <div className="min-w-0">
-                      <label
-                        htmlFor={`step-${step.stepIndex}-give`}
-                        className="block text-[10px] text-[#8b95a8] mb-0.5 truncate"
-                      >
-                        Give (I Have)
-                      </label>
-                      <input
-                        id={`step-${step.stepIndex}-give`}
-                        data-testid={`step-give-input-${step.stepIndex}`}
-                        type="text"
-                        inputMode="decimal"
-                        autoComplete="off"
-                        value={giveInputValue}
-                        onChange={(e) =>
-                          handleRatioDraftChange(
-                            step.stepIndex,
-                            'give',
-                            e.target.value
-                          )
-                        }
-                        onBlur={() =>
-                          handleRatioDraftBlur(step.stepIndex, 'give')
-                        }
-                        className={`w-full rounded border px-2 py-1 text-right text-xs num focus:border-[#56c8e0] focus:text-[#f3f4f6] focus:outline-none transition-colors ${
-                          isGiveAnchor
-                            ? 'border-[#1f2430] bg-[#0e1117] text-[#647084]'
-                            : 'border-[#3a455d] bg-[#141925] text-[#f3f4f6] font-semibold'
-                        }`}
-                      />
-                      {currentNorm.valid &&
-                        currentNorm.variableSide === 'give' && (
-                          <div
-                            data-testid={`step-dir-hint-${step.stepIndex}`}
-                            className="mt-1 flex items-center justify-end gap-1.5 text-[10px] leading-tight whitespace-nowrap"
-                          >
-                            <span className="text-[#4ade80] font-medium">
-                              ↓ lower = better
-                            </span>
-                            <span className="text-[#f87171]/80">↑ worse</span>
-                          </div>
-                        )}
-                    </div>
-
-                    <span className="pt-5 num text-xs font-bold text-[#647084]">
-                      :
-                    </span>
-
-                    {/* Right: Get (I Want) */}
+                    {/* Left: I Want (Get — what you receive) */}
                     <div className="min-w-0">
                       <label
                         htmlFor={`step-${step.stepIndex}-get`}
+                        title={`I Want (${step.toItem.name})`}
                         className="block text-[10px] text-[#8b95a8] mb-0.5 truncate"
                       >
-                        Get (I Want)
+                        I Want ({step.toItem.shortName})
                       </label>
                       <input
                         id={`step-${step.stepIndex}-get`}
@@ -765,6 +720,56 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                           </div>
                         )}
                     </div>
+
+                    <span className="pt-5 num text-xs font-bold text-[#647084]">
+                      :
+                    </span>
+
+                    {/* Right: I Have (Give — what you pay) */}
+                    <div className="min-w-0">
+                      <label
+                        htmlFor={`step-${step.stepIndex}-give`}
+                        title={`I Have (${step.fromItem.name})`}
+                        className="block text-[10px] text-[#8b95a8] mb-0.5 truncate"
+                      >
+                        I Have ({step.fromItem.shortName})
+                      </label>
+                      <input
+                        id={`step-${step.stepIndex}-give`}
+                        data-testid={`step-give-input-${step.stepIndex}`}
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={giveInputValue}
+                        onChange={(e) =>
+                          handleRatioDraftChange(
+                            step.stepIndex,
+                            'give',
+                            e.target.value
+                          )
+                        }
+                        onBlur={() =>
+                          handleRatioDraftBlur(step.stepIndex, 'give')
+                        }
+                        className={`w-full rounded border px-2 py-1 text-right text-xs num focus:border-[#56c8e0] focus:text-[#f3f4f6] focus:outline-none transition-colors ${
+                          isGiveAnchor
+                            ? 'border-[#1f2430] bg-[#0e1117] text-[#647084]'
+                            : 'border-[#3a455d] bg-[#141925] text-[#f3f4f6] font-semibold'
+                        }`}
+                      />
+                      {currentNorm.valid &&
+                        currentNorm.variableSide === 'give' && (
+                          <div
+                            data-testid={`step-dir-hint-${step.stepIndex}`}
+                            className="mt-1 flex items-center justify-end gap-1.5 text-[10px] leading-tight whitespace-nowrap"
+                          >
+                            <span className="text-[#4ade80] font-medium">
+                              ↓ lower = better
+                            </span>
+                            <span className="text-[#f87171]/80">↑ worse</span>
+                          </div>
+                        )}
+                    </div>
                   </div>
 
                   {currentNorm.valid &&
@@ -773,7 +778,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                         data-testid={`step-dir-hint-${step.stepIndex}`}
                         className="text-center text-[10px] text-[#4ade80] font-medium leading-tight"
                       >
-                        Give ↓ / Get ↑ better
+                        I Want ↑ / I Have ↓ better
                       </div>
                     )}
                 </div>

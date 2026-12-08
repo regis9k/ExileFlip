@@ -310,13 +310,13 @@ export const UI_TOOLTIPS = {
       'Matches Alva’s in-game "Market Ratio" box where I WANT is on the left and I HAVE is on the right, with the smaller side normalized to 1.',
   },
   calc_ratio: {
-    title: 'Unit-1 Exchange Ratio (Give : Get)',
+    title: 'Unit-1 Exchange Ratio (I Want : I Have)',
     description:
-      'Normalized to Alva’s 1 : X / X : 1 format so you can compare directly against the in-game Market Ratio banner (Want : Have). Accepts decimals with "." or ",".',
+      'Matches PoE 2 Alva’s exact left-to-right layout (I Want on the left, I Have on the right) normalized to 1 : X / X : 1. Accepts decimals with "." or ",".',
     example: {
       heading: 'Reading the direction hint:',
-      body: 'On "Give 8.89 : Get 1", lower Give (↓) means paying fewer orbs per unit (better). On "Give 1 : Get 1000", higher Get (↑) means receiving more orbs (better).',
-      tip: 'Tip: If you type two non-1 numbers (e.g. 31 : 3), click "Normalize to 1" to snap to 10.33 : 1.',
+      body: 'On "1 : 8.89" (I Want : I Have), lower I Have on the right (↓) means paying fewer orbs per unit (better). On "1000 : 1", higher I Want on the left (↑) means receiving more orbs (better).',
+      tip: 'Tip: If you type two non-1 numbers (e.g. 3 : 31), click "Normalize to 1" to snap to 1 : 10.33.',
     },
   },
   calc_gold_unit: {
