@@ -496,7 +496,11 @@ const RAW_EDGES: RawEdge[] = [
 export function createMockSnapshot(
   updatedAt = '2026-12-07T19:20:00.000Z',
   league = 'Forbidden Rites',
-  options?: { isFallback?: boolean; statusReason?: string }
+  options?: {
+    isFallback?: boolean;
+    statusReason?: string;
+    lastApiError?: MarketSnapshot['lastApiError'];
+  }
 ): MarketSnapshot {
   const edges: MarketEdge[] = RAW_EDGES.map((raw, idx) => {
     const norm = normalizeToUnitRatio(raw.give, raw.get);
@@ -523,6 +527,7 @@ export function createMockSnapshot(
     fetchedAt: updatedAt,
     isFallback: options?.isFallback ?? false,
     statusReason: options?.statusReason,
+    ...(options?.lastApiError ? { lastApiError: options.lastApiError } : {}),
     items: MOCK_ITEMS,
     edges,
   };

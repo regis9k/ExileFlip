@@ -245,6 +245,20 @@ export default function App() {
       .then((loaded) => {
         if (!cancelled) {
           setSnapshot(loaded);
+          if (loaded.isFallback && loaded.lastApiError) {
+            const errStatus =
+              typeof loaded.lastApiError.status === 'number'
+                ? `HTTP ${loaded.lastApiError.status}`
+                : loaded.lastApiError.status;
+            const shortSnippet =
+              loaded.lastApiError.snippet.length > 110
+                ? `${loaded.lastApiError.snippet.slice(0, 109)}…`
+                : loaded.lastApiError.snippet;
+            notify(
+              `Live API error (${errStatus}): ${shortSnippet} — using Mock fallback`,
+              'warning'
+            );
+          }
         }
       })
       .finally(() => {
@@ -255,7 +269,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [dataSourceMode, selectedLeague]);
+  }, [dataSourceMode, selectedLeague, notify]);
 
   // Stage 5: Detect Tampermonkey Bridge & hydrate 24h cached GGG static trade tags on mount
   useEffect(() => {
@@ -677,10 +691,25 @@ export default function App() {
       });
       setSnapshot(fresh);
       if (fresh.isFallback) {
-        notify(
-          `Live API unreachable in preview — refreshed Mock fallback (${fresh.items.length} items · ${fresh.edges.length} edges)`,
-          'warning'
-        );
+        if (fresh.lastApiError) {
+          const errStatus =
+            typeof fresh.lastApiError.status === 'number'
+              ? `HTTP ${fresh.lastApiError.status}`
+              : fresh.lastApiError.status;
+          const shortSnippet =
+            fresh.lastApiError.snippet.length > 120
+              ? `${fresh.lastApiError.snippet.slice(0, 119)}…`
+              : fresh.lastApiError.snippet;
+          notify(
+            `Live API error (${errStatus}): ${shortSnippet} — using Mock fallback`,
+            'warning'
+          );
+        } else {
+          notify(
+            `Live API unreachable in preview — refreshed Mock fallback (${fresh.items.length} items · ${fresh.edges.length} edges)`,
+            'warning'
+          );
+        }
       } else {
         notify(
           `Refreshed ${fresh.source} snapshot (${fresh.items.length} items · ${fresh.edges.length} edges)`,

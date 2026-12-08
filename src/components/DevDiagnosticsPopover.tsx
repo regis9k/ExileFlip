@@ -130,6 +130,8 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
   const schemaExportPayload = {
     source: snapshot.source,
     league: snapshot.league,
+    ...(snapshot.statusReason ? { statusReason: snapshot.statusReason } : {}),
+    ...(snapshot.lastApiError ? { lastApiError: snapshot.lastApiError } : {}),
     counts: apiDiag
       ? {
           detailsFetchedCount: apiDiag.detailsFetchedCount ?? 0,
@@ -355,11 +357,41 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
             )}
           </div>
           {snapshot.statusReason && (
-            <div className="text-[10px] text-[#fbbf24] pt-0.5">
+            <div
+              data-testid="diagnostics-status-reason"
+              className={`text-[10px] pt-0.5 ${
+                snapshot.lastApiError ? 'text-[#f87171]' : 'text-[#fbbf24]'
+              }`}
+            >
               {snapshot.statusReason}
             </div>
           )}
         </div>
+
+        {/* Last Live API Error Details (when /api/prices fails with HTTP 5xx/4xx or invalid JSON) */}
+        {snapshot.lastApiError && (
+          <div
+            data-testid="last-api-error-box"
+            className="rounded border border-[#6b2131] bg-[#241015] p-2.5 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-[#fca5a5]">
+                Last Live API Error
+              </span>
+              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold num bg-[#3b151e] border border-[#7f283c] text-[#f87171]">
+                {typeof snapshot.lastApiError.status === 'number'
+                  ? `HTTP ${snapshot.lastApiError.status}`
+                  : snapshot.lastApiError.status}
+              </span>
+            </div>
+            <div className="text-[10px] num text-[#cbd5e1] truncate" title={snapshot.lastApiError.url}>
+              URL: {snapshot.lastApiError.url}
+            </div>
+            <pre className="max-h-24 overflow-auto rounded border border-[#4a1824] bg-[#140a0d] p-1.5 text-[10px] num text-[#fca5a5] leading-relaxed whitespace-pre-wrap break-all">
+              {snapshot.lastApiError.snippet}
+            </pre>
+          </div>
+        )}
 
         {/* GGG Trade API Server Probe */}
         <div className="rounded border border-[#1f2430] bg-[#0d1016] overflow-hidden">

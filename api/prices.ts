@@ -1,16 +1,167 @@
-import type {
-  DetailsProbeSample,
-  EndpointDiagnostic,
-  IndexStateSample,
-  Item,
-  ItemCategory,
-  MarketDiagnostics,
-  MarketEdge,
-  OverviewSample,
-  SnapshotSource,
-  UpstreamSamplePayloads,
-} from '../src/types/market';
-import { normalizeToUnitRatio } from '../src/utils/ratioFormat';
+// Self-contained types & helpers (ZERO imports from ../src for isolated Vercel Node ESM serverless runtime)
+export type MarketType = 'ALVA' | 'TRADE';
+
+export type ItemCategory =
+  | 'currency'
+  | 'essences'
+  | 'omens'
+  | 'catalysts'
+  | 'distilled'
+  | 'fragments'
+  | 'runes';
+
+export type SnapshotSource = 'live-poeninja' | 'live-poe2scout' | 'mock';
+
+export interface Item {
+  id: string;
+  name: string;
+  shortName: string;
+  category: ItemCategory;
+  isBaseCurrency: boolean;
+  defaultGoldFeePerUnit: number;
+  refPriceEx: number;
+  poeNinjaId?: string;
+  detailsId?: string;
+  overviewType?: string;
+  image?: string;
+}
+
+export interface MarketEdge {
+  id: string;
+  from: string;
+  to: string;
+  market: MarketType;
+  instantGive: number;
+  instantGet: number;
+  limitGive: number | null;
+  limitGet: number | null;
+  hourlyVolumeEx: number;
+  minBulkStock?: number;
+  updatedAt: string;
+}
+
+export interface EndpointDiagnostic {
+  url: string;
+  category: string;
+  status: number | 'timeout' | 'error';
+  itemCount: number;
+  error?: string;
+}
+
+export interface DetailsProbeSample {
+  url: string;
+  status: number | 'timeout' | 'error';
+  topKeys: string[];
+  sample: unknown;
+  error?: string;
+}
+
+export interface IndexStateSample {
+  url: string;
+  status: number | 'timeout' | 'error';
+  topKeys: string[];
+  economyLeagues: unknown[];
+  error?: string;
+}
+
+export interface OverviewSample {
+  category: string;
+  topKeys: string[];
+  core: unknown;
+  lines: unknown[];
+  items: unknown[];
+}
+
+export interface UpstreamSamplePayloads {
+  indexStateSample?: IndexStateSample;
+  overviewSample?: OverviewSample;
+  detailsProbe?: DetailsProbeSample;
+}
+
+export interface MarketDiagnostics {
+  providerTried: string[];
+  endpointResults: EndpointDiagnostic[];
+  totalRawItems: number;
+  mappedItems: number;
+  generatedEdges: number;
+  dualSideEdges: number;
+  realPairEdges?: number;
+  overviewFallbackEdges?: number;
+  detailsFetchedCount?: number;
+  detailsSucceededCount?: number;
+  stalePairsSkipped?: number;
+  outlierPairsSkipped?: number;
+  synthesizedEdges?: number;
+  elapsedMs: number;
+  samplePayloads?: UpstreamSamplePayloads;
+}
+
+export type RatioVariableSide = 'give' | 'get' | 'equal';
+
+export interface NormalizedUnitRatio {
+  unitGive: number;
+  unitGet: number;
+  variableSide: RatioVariableSide;
+  valid: boolean;
+}
+
+const RATIO_MATCH_EPS = 1e-4;
+
+function roundSmart(n: number): number {
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  if (n >= 1000) {
+    return Math.round(n);
+  }
+  const rounded = Math.round(n * 100) / 100;
+  return rounded > 0 ? rounded : 0.01;
+}
+
+export function normalizeToUnitRatio(
+  give: number,
+  get: number
+): NormalizedUnitRatio {
+  if (
+    !Number.isFinite(give) ||
+    !Number.isFinite(get) ||
+    give <= 0 ||
+    get <= 0
+  ) {
+    return {
+      unitGive: 1,
+      unitGet: 1,
+      variableSide: 'equal',
+      valid: false,
+    };
+  }
+
+  if (Math.abs(give - get) <= RATIO_MATCH_EPS * Math.max(give, get)) {
+    return {
+      unitGive: 1,
+      unitGet: 1,
+      variableSide: 'equal',
+      valid: true,
+    };
+  }
+
+  if (give > get) {
+    const unitGive = roundSmart(give / get);
+    return {
+      unitGive,
+      unitGet: 1,
+      variableSide:
+        Math.abs(unitGive - 1) <= RATIO_MATCH_EPS ? 'equal' : 'give',
+      valid: true,
+    };
+  }
+
+  const unitGet = roundSmart(get / give);
+  return {
+    unitGive: 1,
+    unitGet,
+    variableSide: Math.abs(unitGet - 1) <= RATIO_MATCH_EPS ? 'equal' : 'get',
+    valid: true,
+  };
+}
 
 // Lightweight structural interfaces (zero @vercel/node dependency)
 export interface ApiRequest {
@@ -35,7 +186,7 @@ export interface MarketSnapshotResponse {
   diagnostics: MarketDiagnostics;
 }
 
-const USER_AGENT = 'ExileFlip/1.005 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.010 (PoE2 Arbitrage Radar)';
 const REQUEST_TIMEOUT_MS = 8000;
 const DETAILS_TIMEOUT_MS = 4000;
 const PROBE_TIMEOUT_MS = 5000;

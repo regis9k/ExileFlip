@@ -295,8 +295,17 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
             </span>
           </div>
           {snapshot.statusReason && (
-            <div className="pt-1 border-t border-[#232836] text-[10px] text-[#fbbf24] leading-relaxed">
-              {snapshot.statusReason}
+            <div
+              className={`pt-1 border-t border-[#232836] text-[10px] leading-relaxed space-y-0.5 ${
+                snapshot.lastApiError ? 'text-[#f87171]' : 'text-[#fbbf24]'
+              }`}
+            >
+              <div>{snapshot.statusReason}</div>
+              {snapshot.lastApiError?.snippet && (
+                <div className="num text-[9px] text-[#fca5a5] break-all">
+                  {snapshot.lastApiError.snippet.slice(0, 140)}
+                </div>
+              )}
             </div>
           )}
         </div>

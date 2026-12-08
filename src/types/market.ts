@@ -147,6 +147,12 @@ export interface TradeLinkResponse {
   topOffersSample?: TradeOfferSample[];
 }
 
+export interface LastApiError {
+  url: string;
+  status: number | 'network' | 'invalid-json';
+  snippet: string;
+}
+
 export interface MarketSnapshot {
   version: number;
   source: SnapshotSource;
@@ -155,6 +161,7 @@ export interface MarketSnapshot {
   fetchedAt?: string;
   isFallback?: boolean;
   statusReason?: string;
+  lastApiError?: LastApiError;
   items: Item[];
   edges: MarketEdge[];
   apiDiagnostics?: MarketDiagnostics;

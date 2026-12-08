@@ -1,4 +1,25 @@
-import type { TradeLinkResponse, TradeOfferSample } from '../src/types/market';
+// Self-contained types (ZERO imports from ../src for isolated Vercel Node ESM serverless runtime)
+export interface TradeOfferSample {
+  id?: string;
+  priceCurrency?: string;
+  priceAmount?: number;
+  stock?: number;
+  account?: string;
+}
+
+export interface TradeLinkResponse {
+  ok: boolean;
+  url?: string;
+  fallbackUrl?: string;
+  id?: string;
+  total?: number;
+  status?: number | 'timeout' | 'error';
+  blockedByCloudflare?: boolean;
+  error?: string;
+  resolvedWantTag?: string;
+  resolvedHaveTag?: string;
+  topOffersSample?: TradeOfferSample[];
+}
 
 // Lightweight structural interfaces (zero @vercel/node dependency)
 export interface ApiRequest {
@@ -22,7 +43,7 @@ export interface TradeLinkRequestBody {
   minStock?: number;
 }
 
-const USER_AGENT = 'ExileFlip/1.004 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.010 (PoE2 Arbitrage Radar)';
 const TRADE_TIMEOUT_MS = 8000;
 const STATIC_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const STATIC_DATA_URL = 'https://www.pathofexile.com/api/trade2/data/static';

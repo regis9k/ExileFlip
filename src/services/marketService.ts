@@ -4,6 +4,7 @@ import {
   type DataSourceMode,
   type Item,
   type ItemCategory,
+  type LastApiError,
   type LeagueListResponse,
   type MarketDiagnostics,
   type MarketEdge,
@@ -184,9 +185,100 @@ function normalizeExternalSnapshotPayload(
   };
 }
 
+export const PREVIEW_FALLBACK_REASON =
+  'API unavailable (AI Studio / local preview — using Mock fallback)';
+
+const MAX_ERROR_SNIPPET_CHARS = 240;
+
+export function sanitizeErrorSnippet(rawText: string): string {
+  const collapsed = rawText.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '(empty response body)';
+  if (collapsed.length <= MAX_ERROR_SNIPPET_CHARS) return collapsed;
+  return `${collapsed.slice(0, MAX_ERROR_SNIPPET_CHARS - 1)}…`;
+}
+
+export function isVitePreviewHtml(contentType: string, bodyText: string): boolean {
+  if (!contentType.toLowerCase().includes('text/html')) return false;
+  const lower = bodyText.toLowerCase();
+  return (
+    lower.includes('<!doctype html') &&
+    (lower.includes('<div id="root"') ||
+      lower.includes('/src/main.tsx') ||
+      lower.includes('@vite/client') ||
+      lower.includes('exileflip'))
+  );
+}
+
+export function isViteDevSourceServe(contentType: string): boolean {
+  const ct = contentType.toLowerCase();
+  return ct.includes('text/javascript') || ct.includes('application/javascript');
+}
+
+export interface ClassifiedApiFailure {
+  isPreviewFallback: boolean;
+  statusReason: string;
+  lastApiError?: LastApiError;
+}
+
+/**
+ * Distinguishes local Vite / AI Studio preview (404, 200 Vite index.html, or
+ * 200 text/javascript when Vite serves api/prices.ts source directly)
+ * from real Vercel serverless failures (HTTP 500/502/504, non-404 4xx, or malformed JSON).
+ */
+export function classifyPricesApiFailure(params: {
+  url: string;
+  status: number;
+  contentType: string;
+  bodyText: string;
+  invalidJson?: boolean;
+}): ClassifiedApiFailure {
+  const { url, status, contentType, bodyText, invalidJson = false } = params;
+
+  if (status === 404) {
+    return {
+      isPreviewFallback: true,
+      statusReason: PREVIEW_FALLBACK_REASON,
+    };
+  }
+
+  if (
+    status === 200 &&
+    !invalidJson &&
+    (isVitePreviewHtml(contentType, bodyText) || isViteDevSourceServe(contentType))
+  ) {
+    return {
+      isPreviewFallback: true,
+      statusReason: PREVIEW_FALLBACK_REASON,
+    };
+  }
+
+  const snippet = sanitizeErrorSnippet(bodyText);
+  if (invalidJson && status >= 200 && status < 300) {
+    return {
+      isPreviewFallback: false,
+      statusReason: `Live API error (HTTP ${status} invalid JSON) — using Mock fallback`,
+      lastApiError: {
+        url,
+        status: 'invalid-json',
+        snippet,
+      },
+    };
+  }
+
+  return {
+    isPreviewFallback: false,
+    statusReason: `Live API error (HTTP ${status}) — using Mock fallback`,
+    lastApiError: {
+      url,
+      status,
+      snippet,
+    },
+  };
+}
+
 /**
  * Fetches live PoE 2 market data via `/api/prices` with 5-minute per-league IndexedDB cache
- * and automatic silent fallback to mock data when running outside Vercel (e.g. AI Studio preview).
+ * and automatic fallback to mock data, distinguishing preview environments from real server errors.
  */
 export async function fetchMarketSnapshot(
   options: FetchSnapshotOptions
@@ -217,23 +309,56 @@ export async function fetchMarketSnapshot(
     }
   }
 
+  const url = `/api/prices?league=${encodeURIComponent(league)}`;
   try {
-    const url = `/api/prices?league=${encodeURIComponent(league)}`;
     const response = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
 
     const contentType = response.headers.get('content-type') ?? '';
-    if (!response.ok || !contentType.includes('application/json')) {
+    const isJsonContent = contentType.toLowerCase().includes('application/json');
+
+    if (!response.ok || !isJsonContent) {
+      let bodyText = '';
+      try {
+        bodyText = await response.text();
+      } catch {
+        bodyText = '';
+      }
+      const classified = classifyPricesApiFailure({
+        url,
+        status: response.status,
+        contentType,
+        bodyText,
+      });
       return createMockSnapshot(new Date().toISOString(), league, {
         isFallback: true,
-        statusReason:
-          'API unavailable (AI Studio / local preview — using Mock fallback)',
+        statusReason: classified.statusReason,
+        lastApiError: classified.lastApiError,
       });
     }
 
-    const json = await response.json();
+    let rawText = '';
+    let json: unknown;
+    try {
+      rawText = await response.text();
+      json = JSON.parse(rawText);
+    } catch {
+      const classified = classifyPricesApiFailure({
+        url,
+        status: response.status,
+        contentType,
+        bodyText: rawText,
+        invalidJson: true,
+      });
+      return createMockSnapshot(new Date().toISOString(), league, {
+        isFallback: true,
+        statusReason: classified.statusReason,
+        lastApiError: classified.lastApiError,
+      });
+    }
+
     const normalized = normalizeExternalSnapshotPayload(json, league);
     if (!normalized) {
       const fallbackDiag =
@@ -243,6 +368,11 @@ export async function fetchMarketSnapshot(
       const fallback = createMockSnapshot(new Date().toISOString(), league, {
         isFallback: true,
         statusReason: 'Live API returned empty market data — using Mock fallback',
+        lastApiError: {
+          url,
+          status: response.status,
+          snippet: sanitizeErrorSnippet(rawText),
+        },
       });
       if (fallbackDiag) fallback.apiDiagnostics = fallbackDiag;
       return fallback;
@@ -250,11 +380,17 @@ export async function fetchMarketSnapshot(
 
     await saveCachedSnapshot(normalized, 'LIVE');
     return normalized;
-  } catch {
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message ? err.message : 'Network request failed';
     return createMockSnapshot(new Date().toISOString(), league, {
       isFallback: true,
-      statusReason:
-        'API unavailable (AI Studio / local preview — using Mock fallback)',
+      statusReason: `Live API network error (${sanitizeErrorSnippet(message)}) — using Mock fallback`,
+      lastApiError: {
+        url,
+        status: 'network',
+        snippet: sanitizeErrorSnippet(message),
+      },
     });
   }
 }

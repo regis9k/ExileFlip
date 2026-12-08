@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   POENINJA_CATEGORIES,
   buildLiveGraph,
@@ -8,6 +9,7 @@ import {
   inferCategory,
   mergeUpstreamRecords,
   normalizeItemImageUrl,
+  normalizeToUnitRatio as apiNormalizeToUnitRatio,
   orientRateWithSanityCheck,
   parsePoeNinjaCategory,
   parsePoeNinjaDetailsPairs,
@@ -23,6 +25,11 @@ import {
   summarizeTopOffers,
 } from '../../api/trade-link';
 import { resolvePoe2TradeTag } from '../data/poeTradeTags';
+import { normalizeToUnitRatio as frontendNormalizeToUnitRatio } from '../utils/ratioFormat';
+import {
+  PREVIEW_FALLBACK_REASON,
+  classifyPricesApiFailure,
+} from './marketService';
 import { buildDirectTradeUrl } from './tradeLinkService';
 
 test('POENINJA_CATEGORIES contains only the 9 confirmed working slugs', () => {
@@ -618,3 +625,106 @@ test('normalizeItemImageUrl and poe.ninja parser capture and normalize relative 
   );
 });
 
+test('api/prices.ts and api/trade-link.ts are 100% standalone with ZERO ../src imports', () => {
+  const pricesSrc = readFileSync(new URL('../../api/prices.ts', import.meta.url), 'utf8');
+  const tradeLinkSrc = readFileSync(new URL('../../api/trade-link.ts', import.meta.url), 'utf8');
+
+  assert.equal(/\bfrom\s+['"]\.\.\/src\b/.test(pricesSrc), false);
+  assert.equal(/\bfrom\s+['"]\.\.\/src\b/.test(tradeLinkSrc), false);
+});
+
+test('api/prices.ts local normalizeToUnitRatio matches frontend src/utils/ratioFormat.ts exactly', () => {
+  const cases: Array<[number, number]> = [
+    [80, 9],
+    [65, 6],
+    [3, 31],
+    [1, 1000],
+    [1000.4, 1],
+    [4, 1],
+    [1, 1],
+    [0, 5],
+    [Number.NaN, 1],
+  ];
+  for (const [give, get] of cases) {
+    assert.deepEqual(
+      apiNormalizeToUnitRatio(give, get),
+      frontendNormalizeToUnitRatio(give, get),
+      `Mismatch for (${give}, ${get})`
+    );
+  }
+});
+
+test('classifyPricesApiFailure distinguishes preview 404/Vite HTML from real Vercel HTTP errors with 240-char snippet', () => {
+  const url = '/api/prices?league=Forbidden%20Rites';
+
+  // 1. 404 -> preview fallback, no lastApiError
+  const r404 = classifyPricesApiFailure({
+    url,
+    status: 404,
+    contentType: 'text/plain',
+    bodyText: 'Not Found',
+  });
+  assert.equal(r404.isPreviewFallback, true);
+  assert.equal(r404.statusReason, PREVIEW_FALLBACK_REASON);
+  assert.equal(r404.lastApiError, undefined);
+
+  // 2. 200 Vite index.html -> preview fallback, no lastApiError
+  const rVite = classifyPricesApiFailure({
+    url,
+    status: 200,
+    contentType: 'text/html; charset=utf-8',
+    bodyText: '<!doctype html><html><head><title>EXILEFLIP</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
+  });
+  assert.equal(rVite.isPreviewFallback, true);
+  assert.equal(rVite.statusReason, PREVIEW_FALLBACK_REASON);
+  assert.equal(rVite.lastApiError, undefined);
+
+  // 2b. 200 Vite dev server serving transpiled api/prices.ts as text/javascript -> preview fallback
+  const rViteJs = classifyPricesApiFailure({
+    url,
+    status: 200,
+    contentType: 'text/javascript',
+    bodyText: 'export function normalizeToUnitRatio(give, get) {}',
+  });
+  assert.equal(rViteJs.isPreviewFallback, true);
+  assert.equal(rViteJs.statusReason, PREVIEW_FALLBACK_REASON);
+  assert.equal(rViteJs.lastApiError, undefined);
+
+  // 3. Real Vercel HTTP 500 -> exposes HTTP 500 & 240-char capped snippet
+  const longCrash = 'FUNCTION_INVOCATION_FAILED: Cannot find module ../src/utils/ratioFormat ' + 'x'.repeat(300);
+  const r500 = classifyPricesApiFailure({
+    url,
+    status: 500,
+    contentType: 'text/plain',
+    bodyText: longCrash,
+  });
+  assert.equal(r500.isPreviewFallback, false);
+  assert.equal(r500.statusReason, 'Live API error (HTTP 500) — using Mock fallback');
+  assert.ok(r500.lastApiError);
+  assert.equal(r500.lastApiError.url, url);
+  assert.equal(r500.lastApiError.status, 500);
+  assert.ok(r500.lastApiError.snippet.length <= 240);
+  assert.ok(r500.lastApiError.snippet.includes('FUNCTION_INVOCATION_FAILED'));
+
+  // 4. Real HTTP 502 HTML error page -> NOT misclassified as Vite preview
+  const r502 = classifyPricesApiFailure({
+    url,
+    status: 502,
+    contentType: 'text/html',
+    bodyText: '<!doctype html><html><body>502 Bad Gateway</body></html>',
+  });
+  assert.equal(r502.isPreviewFallback, false);
+  assert.equal(r502.statusReason, 'Live API error (HTTP 502) — using Mock fallback');
+  assert.equal(r502.lastApiError?.status, 502);
+
+  // 5. Invalid JSON on 200 application/json
+  const rBadJson = classifyPricesApiFailure({
+    url,
+    status: 200,
+    contentType: 'application/json',
+    bodyText: '{"broken": ',
+    invalidJson: true,
+  });
+  assert.equal(rBadJson.isPreviewFallback, false);
+  assert.equal(rBadJson.lastApiError?.status, 'invalid-json');
+});
