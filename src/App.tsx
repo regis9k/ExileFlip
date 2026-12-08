@@ -7,13 +7,33 @@ import {
   scanArbitrageLoops,
   simulateLoop,
 } from './engine/arbitrageEngine';
-import { saveCachedSnapshot } from './services/cacheDb';
+import {
+  clearCachedTradeEdges,
+  getCachedTradeEdges,
+  saveCachedSnapshot,
+  saveCachedTradeEdges,
+} from './services/cacheDb';
+import {
+  DEFAULT_BULK_TRADE_SCAN_CONFIG,
+  mergeTradeEdgesIntoSnapshot,
+  runBulkTradeScan,
+  selectScanPairs,
+  type BulkTradeScanConfig,
+  type BulkTradeScanProgress,
+} from './services/bulkTradeScanner';
 import {
   fetchLeagues,
   fetchMarketSnapshot,
   importRawSnapshotJson,
   resetSnapshotCache,
 } from './services/marketService';
+import {
+  hydrateCachedStaticTags,
+  pingTradeBridge,
+  subscribeBridgeStatus,
+  syncStaticTagsViaBridge,
+  type BridgeStatus,
+} from './services/tradeBridgeService';
 import {
   DEFAULT_LEAGUES,
   createDefaultFilters,
@@ -47,6 +67,7 @@ import type {
   SortField,
 } from './types/market';
 import { APP_VERSION } from './version';
+import { BulkTradeSyncModal } from './components/BulkTradeSyncModal';
 import { CenterTopBar } from './components/CenterTopBar';
 import { ChainCalculatorDrawer } from './components/ChainCalculatorDrawer';
 import { DevDiagnosticsPopover } from './components/DevDiagnosticsPopover';
@@ -139,8 +160,42 @@ export default function App() {
   }>({ open: false });
   const [devMenuOpen, setDevMenuOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [tradeSyncModalOpen, setTradeSyncModalOpen] = useState(false);
   const devButtonRef = useRef<HTMLButtonElement>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  // Stage 5: Bulk Trade Bridge & Scanner state
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>({
+    connected: false,
+    version: null,
+    lastPongAt: null,
+  });
+  const [checkingBridge, setCheckingBridge] = useState(false);
+  const [staticTagCount, setStaticTagCount] = useState(0);
+  const [liveTradeEdges, setLiveTradeEdges] = useState<MarketEdge[]>([]);
+  const [liveTradeScannedAt, setLiveTradeScannedAt] = useState<string | null>(
+    null
+  );
+  const [tradeScanConfig, setTradeScanConfig] = useState<BulkTradeScanConfig>(
+    DEFAULT_BULK_TRADE_SCAN_CONFIG
+  );
+  const [tradeScanProgress, setTradeScanProgress] =
+    useState<BulkTradeScanProgress>({
+      running: false,
+      completedPairs: 0,
+      totalPairs: 0,
+      currentPairLabel: '',
+      cooldownSeconds: 0,
+      rateLimitText: null,
+      offersFoundTotal: 0,
+      edgesAddedCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      stopReason: null,
+      stopTone: 'none',
+      logs: [],
+    });
+  const tradeScanAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback(
     (
@@ -196,6 +251,50 @@ export default function App() {
     };
   }, [dataSourceMode, selectedLeague]);
 
+  // Stage 5: Detect Tampermonkey Bridge & hydrate 24h cached GGG static trade tags on mount
+  useEffect(() => {
+    const unsubscribe = subscribeBridgeStatus((status) => {
+      setBridgeStatus(status);
+    });
+    pingTradeBridge(900);
+    hydrateCachedStaticTags().then((res) => {
+      if (res.count > 0) setStaticTagCount(res.count);
+    });
+    return () => {
+      unsubscribe();
+      tradeScanAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Auto-sync official GGG static tags (once per 24h) as soon as bridge connects
+  useEffect(() => {
+    if (!bridgeStatus.connected || staticTagCount > 0) return;
+    let cancelled = false;
+    syncStaticTagsViaBridge(false).then((res) => {
+      if (!cancelled && res.ok && res.tagCount > 0) {
+        setStaticTagCount(res.tagCount);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeStatus.connected, staticTagCount]);
+
+  // Hydrate per-league scanned live TRADE edges from IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    tradeScanAbortRef.current?.abort();
+    getCachedTradeEdges(selectedLeague).then((cached) => {
+      if (!cancelled) {
+        setLiveTradeEdges(cached.edges);
+        setLiveTradeScannedAt(cached.scannedAt);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLeague]);
+
   // Persist localStorage slices
   useEffect(() => {
     saveDataSourceMode(dataSourceMode);
@@ -225,19 +324,39 @@ export default function App() {
     saveLoopOverrides(loopOverridesMap);
   }, [loopOverridesMap]);
 
-  // Phase 0: O(1) Map-indexed graph built ONCE per snapshot
-  const graphIndex = useMemo(() => buildGraphIndex(snapshot), [snapshot]);
+  // Merge live scanned TRADE edges alongside active snapshot edges
+  const effectiveSnapshot = useMemo(
+    () => mergeTradeEdgesIntoSnapshot(snapshot, liveTradeEdges),
+    [snapshot, liveTradeEdges]
+  );
+
+  // Phase 0: O(1) Map-indexed graph built ONCE per effective snapshot
+  const graphIndex = useMemo(
+    () => buildGraphIndex(effectiveSnapshot),
+    [effectiveSnapshot]
+  );
 
   const isLiveAlvaOnlySnapshot = useMemo(
     () =>
-      snapshot.source !== 'mock' &&
-      !snapshot.edges.some((e) => e.market === 'TRADE'),
-    [snapshot]
+      effectiveSnapshot.source !== 'mock' &&
+      !effectiveSnapshot.edges.some((e) => e.market === 'TRADE'),
+    [effectiveSnapshot]
+  );
+
+  const estimatedTradePairCount = useMemo(
+    () =>
+      selectScanPairs(
+        snapshot,
+        tradeScanConfig,
+        filters.enabledCategories,
+        filters.budgetEx
+      ).length,
+    [snapshot, tradeScanConfig, filters.enabledCategories, filters.budgetEx]
   );
 
   const baseCurrencies = useMemo(
-    () => snapshot.items.filter((i) => i.isBaseCurrency),
-    [snapshot.items]
+    () => effectiveSnapshot.items.filter((i) => i.isBaseCurrency),
+    [effectiveSnapshot.items]
   );
 
   const divineRefPriceEx = useMemo(() => {
@@ -757,6 +876,88 @@ export default function App() {
     notify('Reset all Gold fees to default values', 'info');
   }, [notify]);
 
+  const handleRecheckBridge = useCallback(async () => {
+    setCheckingBridge(true);
+    try {
+      const status = await pingTradeBridge(1000);
+      if (status.connected) {
+        notify(`Trade Bridge connected (v${status.version ?? '1.0.0'})`, 'success');
+      } else {
+        notify('Tampermonkey Bridge not detected on this tab', 'warning');
+      }
+    } finally {
+      setCheckingBridge(false);
+    }
+  }, [notify]);
+
+  const handleStartBulkTradeScan = useCallback(async () => {
+    if (tradeScanProgress.running) return;
+    tradeScanAbortRef.current?.abort();
+    const controller = new AbortController();
+    tradeScanAbortRef.current = controller;
+
+    const result = await runBulkTradeScan({
+      league: selectedLeague,
+      snapshot,
+      config: tradeScanConfig,
+      enabledCategories: filters.enabledCategories,
+      budgetEx: filters.budgetEx,
+      signal: controller.signal,
+      onProgress: (p) => setTradeScanProgress(p),
+      onEdgesUpdate: (partialEdges) => {
+        setLiveTradeEdges(partialEdges);
+        setLiveTradeScannedAt(new Date().toISOString());
+      },
+    });
+
+    if (result.edges.length > 0) {
+      setLiveTradeEdges(result.edges);
+      setLiveTradeScannedAt(result.scannedAt);
+      await saveCachedTradeEdges(selectedLeague, result.edges, result.scannedAt);
+      notify(
+        `Merged ${result.edges.length} live TRADE edge${
+          result.edges.length === 1 ? '' : 's'
+        } for ${selectedLeague}`,
+        'success'
+      );
+    } else if (result.progress.stopTone === 'error') {
+      notify(result.progress.stopReason ?? 'Bulk Trade scan stopped', 'warning');
+    }
+  }, [
+    tradeScanProgress.running,
+    selectedLeague,
+    snapshot,
+    tradeScanConfig,
+    filters.enabledCategories,
+    filters.budgetEx,
+    notify,
+  ]);
+
+  const handleAbortBulkTradeScan = useCallback(() => {
+    tradeScanAbortRef.current?.abort();
+  }, []);
+
+  const handleClearTradeData = useCallback(async () => {
+    tradeScanAbortRef.current?.abort();
+    await clearCachedTradeEdges(selectedLeague);
+    setLiveTradeEdges([]);
+    setLiveTradeScannedAt(null);
+    setTradeScanProgress((prev) => ({
+      ...prev,
+      running: false,
+      completedPairs: 0,
+      totalPairs: 0,
+      edgesAddedCount: 0,
+      offersFoundTotal: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      stopReason: null,
+      stopTone: 'none',
+      logs: [],
+    }));
+    notify(`Cleared live TRADE edges for ${selectedLeague}`, 'info');
+  }, [selectedLeague, notify]);
+
   const topLoop = scanResult.loops[0] ?? null;
 
   return (
@@ -791,7 +992,7 @@ export default function App() {
           onExpandLeftSidebar={() =>
             setUiPrefs((prev) => ({ ...prev, leftSidebarCollapsed: false }))
           }
-          snapshot={snapshot}
+          snapshot={effectiveSnapshot}
           dataSourceMode={dataSourceMode}
           onChangeDataSourceMode={handleChangeDataSourceMode}
           isRefreshing={isRefreshing}
@@ -807,6 +1008,10 @@ export default function App() {
           }
           onOpenHelp={() => setHelpModalOpen(true)}
           onUpdateData={handleUpdateData}
+          liveTradeEdgeCount={liveTradeEdges.length}
+          isScanningTrade={tradeScanProgress.running}
+          bridgeConnected={bridgeStatus.connected}
+          onOpenTradeSync={() => setTradeSyncModalOpen(true)}
         />
 
         <main className="flex-1 px-4 py-3 space-y-3">
@@ -917,6 +1122,8 @@ export default function App() {
         onSelectLeague={handleSelectLeague}
         onRefreshLeagues={handleRefreshLeagues}
         isLiveAlvaOnlySnapshot={isLiveAlvaOnlySnapshot}
+        liveTradeEdgeCount={liveTradeEdges.length}
+        liveTradeScannedAt={liveTradeScannedAt}
         divineRefPriceEx={divineRefPriceEx}
       />
 
@@ -938,9 +1145,29 @@ export default function App() {
       />
 
       {/* Modals & Upward Dev Popover */}
+      <BulkTradeSyncModal
+        open={tradeSyncModalOpen}
+        league={selectedLeague}
+        bridgeStatus={bridgeStatus}
+        checkingBridge={checkingBridge}
+        staticTagCount={staticTagCount}
+        config={tradeScanConfig}
+        estimatedPairCount={estimatedTradePairCount}
+        progress={tradeScanProgress}
+        activeTradeEdgeCount={liveTradeEdges.length}
+        lastScannedAt={liveTradeScannedAt}
+        onChangeConfig={setTradeScanConfig}
+        onRecheckBridge={handleRecheckBridge}
+        onStartScan={handleStartBulkTradeScan}
+        onAbortScan={handleAbortBulkTradeScan}
+        onClearTradeData={handleClearTradeData}
+        onNotify={notify}
+        onClose={() => setTradeSyncModalOpen(false)}
+      />
+
       <GoldFeeModal
         open={goldFeeModalOpen}
-        items={snapshot.items}
+        items={effectiveSnapshot.items}
         customGoldFees={customGoldFees}
         onUpdateGoldFee={handleUpdateGoldFee}
         onResetAllGoldFees={handleResetAllGoldFees}
@@ -966,7 +1193,7 @@ export default function App() {
 
       <DevDiagnosticsPopover
         open={diagnosticsOpen}
-        snapshot={snapshot}
+        snapshot={effectiveSnapshot}
         diagnostics={scanResult.diagnostics}
         dataSourceMode={dataSourceMode}
         selectedLeague={selectedLeague}

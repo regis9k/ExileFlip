@@ -52,6 +52,12 @@ export const UI_TOOLTIPS = {
     description:
       'Forces a fresh snapshot fetch for the selected PoE 2 league, bypassing the 5-minute IndexedDB cache.',
   },
+  top_trade_sync: {
+    title: 'Bulk Trade Sync (Tampermonkey Bridge)',
+    description:
+      'Scans live PoE 2 Bulk Item Exchange listings through your browser session and merges 0-Gold TRADE edges into the arbitrage graph.',
+    defaultValue: 'ALVA only until synced',
+  },
 
   // 2. Left Sidebar
   left_collapse_sidebar: {
@@ -309,6 +315,44 @@ export const UI_TOOLTIPS = {
     title: 'Copy Item Name',
     description:
       'Copies the exact item name to clipboard for instant Ctrl+V pasting into Alva’s Currency Exchange search bar.',
+  },
+
+  // 6. Bulk Trade Sync Modal & Active Trade Badge
+  flt_market_trade_badge: {
+    title: 'Live ALVA + TRADE Hybrid Graph',
+    description:
+      'Live conventional Bulk Trade edges are merged alongside Alva Currency Exchange edges. TRADE hops cost 0 Gold and unlock real cross-market arbitrage.',
+    defaultValue: 'ALVA only until Trade Sync runs',
+  },
+  sync_scan_scope: {
+    title: 'Bulk Trade Scan Scope',
+    description:
+      'Selects how many top liquid items to scan against hub currencies so scans stay fast and respectful of GGG rate limits.',
+    defaultValue: 'Top 12 Liquid (~24 queries)',
+  },
+  sync_direction: {
+    title: 'Scan Direction',
+    description:
+      'Buy on Trade scans Hub → Item (0-Gold entry to sell instantly at Alva). Both Directions also scans Item → Hub.',
+    defaultValue: 'Buy on Trade (0g Entry)',
+  },
+  sync_hubs: {
+    title: 'Hub Currencies',
+    description:
+      'Chooses which base currencies to query against target items. Always includes direct Exalted ↔ Divine and Chaos pairs.',
+    defaultValue: 'Ex + Div',
+  },
+  sync_skip_top: {
+    title: 'Skip Top Offers (Anti-Pricefixer)',
+    description:
+      'Ignores the cheapest N listings to filter fake undercutters and price-fixers, then takes the median of the next 5 valid offers.',
+    defaultValue: '3',
+  },
+  sync_skip_afk: {
+    title: 'Skip AFK Sellers',
+    description:
+      'Excludes listings whose seller account is currently marked AFK or DND on official PoE 2 Bulk Trade.',
+    defaultValue: 'ON',
   },
 } as const satisfies Record<string, UiTooltipEntry>;
 

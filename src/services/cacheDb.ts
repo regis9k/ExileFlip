@@ -1,8 +1,13 @@
-import type { MarketSnapshot } from '../types/market';
+import type { MarketEdge, MarketSnapshot } from '../types/market';
 import { SCHEMA_VERSION } from '../version';
 
 const DB_NAME = 'exileflip_cache_db';
-const STORE_NAME = 'snapshots';
+const STORE_SNAPSHOTS = 'snapshots';
+const STORE_TRADE_EDGES = 'trade_edges';
+const STORE_STATIC_TAGS = 'static_tags';
+
+const STATIC_TAGS_KEY = 'ggg_poe2_static_tags';
+export const STATIC_TAGS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 interface CachedEntry {
   key: string;
@@ -10,6 +15,24 @@ interface CachedEntry {
   cachedAt: string;
   cachedAtMs: number;
   snapshot: MarketSnapshot;
+}
+
+export interface CachedTradeEdgesEntry {
+  key: string;
+  schemaVersion: number;
+  league: string;
+  scannedAt: string;
+  scannedAtMs: number;
+  edges: MarketEdge[];
+}
+
+export interface CachedStaticTagsEntry {
+  key: string;
+  schemaVersion: number;
+  fetchedAt: string;
+  fetchedAtMs: number;
+  tags: Record<string, string>;
+  count: number;
 }
 
 export interface CacheStatus {
@@ -23,9 +46,19 @@ export interface CacheStatus {
   cacheKey: string;
 }
 
+function normalizeLeagueKey(league: string): string {
+  return (league || 'default')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_');
+}
+
 function makeSnapshotKey(league: string, mode: 'LIVE' | 'MOCK'): string {
-  const safeLeague = (league || 'default').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  return `snapshot_${mode.toLowerCase()}_${safeLeague}`;
+  return `snapshot_${mode.toLowerCase()}_${normalizeLeagueKey(league)}`;
+}
+
+function makeTradeEdgesKey(league: string): string {
+  return `trade_edges_${normalizeLeagueKey(league)}`;
 }
 
 function isIndexedDbAvailable(): boolean {
@@ -41,10 +74,16 @@ function openDb(): Promise<IDBDatabase | null> {
 
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (db.objectStoreNames.contains(STORE_NAME)) {
-          db.deleteObjectStore(STORE_NAME);
+        for (const storeName of [
+          STORE_SNAPSHOTS,
+          STORE_TRADE_EDGES,
+          STORE_STATIC_TAGS,
+        ]) {
+          if (db.objectStoreNames.contains(storeName)) {
+            db.deleteObjectStore(storeName);
+          }
+          db.createObjectStore(storeName, { keyPath: 'key' });
         }
-        db.createObjectStore(STORE_NAME, { keyPath: 'key' });
       };
 
       request.onsuccess = () => resolve(request.result);
@@ -67,8 +106,8 @@ export async function getCachedSnapshot(
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+      const store = tx.objectStore(STORE_SNAPSHOTS);
       const req = store.get(key);
 
       req.onsuccess = () => {
@@ -111,8 +150,8 @@ export async function saveCachedSnapshot(
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      const store = tx.objectStore(STORE_SNAPSHOTS);
       const now = Date.now();
       const entry: CachedEntry = {
         key,
@@ -138,9 +177,174 @@ export async function clearCachedSnapshots(): Promise<boolean> {
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      const store = tx.objectStore(STORE_SNAPSHOTS);
       store.clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function getCachedTradeEdges(
+  league: string
+): Promise<{ edges: MarketEdge[]; scannedAt: string | null }> {
+  const db = await openDb();
+  if (!db) return { edges: [], scannedAt: null };
+
+  const key = makeTradeEdgesKey(league);
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_TRADE_EDGES, 'readonly');
+      const store = tx.objectStore(STORE_TRADE_EDGES);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const entry = req.result as CachedTradeEdgesEntry | undefined;
+        if (
+          !entry ||
+          entry.schemaVersion !== SCHEMA_VERSION ||
+          !Array.isArray(entry.edges)
+        ) {
+          resolve({ edges: [], scannedAt: null });
+          return;
+        }
+        resolve({
+          edges: entry.edges,
+          scannedAt: entry.scannedAt ?? null,
+        });
+      };
+      req.onerror = () => resolve({ edges: [], scannedAt: null });
+    } catch {
+      resolve({ edges: [], scannedAt: null });
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function saveCachedTradeEdges(
+  league: string,
+  edges: MarketEdge[],
+  scannedAt?: string
+): Promise<boolean> {
+  const db = await openDb();
+  if (!db) return false;
+
+  const key = makeTradeEdgesKey(league);
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_TRADE_EDGES, 'readwrite');
+      const store = tx.objectStore(STORE_TRADE_EDGES);
+      const now = Date.now();
+      const entry: CachedTradeEdgesEntry = {
+        key,
+        schemaVersion: SCHEMA_VERSION,
+        league,
+        scannedAt: scannedAt ?? new Date(now).toISOString(),
+        scannedAtMs: now,
+        edges,
+      };
+      store.put(entry);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function clearCachedTradeEdges(league?: string): Promise<boolean> {
+  const db = await openDb();
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_TRADE_EDGES, 'readwrite');
+      const store = tx.objectStore(STORE_TRADE_EDGES);
+      if (league) {
+        store.delete(makeTradeEdgesKey(league));
+      } else {
+        store.clear();
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function getCachedStaticTags(
+  maxAgeMs = STATIC_TAGS_TTL_MS
+): Promise<CachedStaticTagsEntry | null> {
+  const db = await openDb();
+  if (!db) return null;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_STATIC_TAGS, 'readonly');
+      const store = tx.objectStore(STORE_STATIC_TAGS);
+      const req = store.get(STATIC_TAGS_KEY);
+      req.onsuccess = () => {
+        const entry = req.result as CachedStaticTagsEntry | undefined;
+        if (
+          !entry ||
+          entry.schemaVersion !== SCHEMA_VERSION ||
+          !entry.tags ||
+          typeof entry.tags !== 'object'
+        ) {
+          resolve(null);
+          return;
+        }
+        if (
+          maxAgeMs > 0 &&
+          typeof entry.fetchedAtMs === 'number' &&
+          Date.now() - entry.fetchedAtMs > maxAgeMs
+        ) {
+          resolve(null);
+          return;
+        }
+        resolve(entry);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    } finally {
+      db.close();
+    }
+  });
+}
+
+export async function saveCachedStaticTags(
+  tags: Record<string, string>
+): Promise<boolean> {
+  const db = await openDb();
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_STATIC_TAGS, 'readwrite');
+      const store = tx.objectStore(STORE_STATIC_TAGS);
+      const now = Date.now();
+      const entry: CachedStaticTagsEntry = {
+        key: STATIC_TAGS_KEY,
+        schemaVersion: SCHEMA_VERSION,
+        fetchedAt: new Date(now).toISOString(),
+        fetchedAtMs: now,
+        tags,
+        count: Object.keys(tags).length,
+      };
+      store.put(entry);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
     } catch {
@@ -185,8 +389,8 @@ export async function getCacheStatus(
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+      const store = tx.objectStore(STORE_SNAPSHOTS);
       const req = store.get(cacheKey);
       req.onsuccess = () => {
         const entry = req.result as CachedEntry | undefined;

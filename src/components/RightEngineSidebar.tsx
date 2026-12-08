@@ -17,7 +17,7 @@ import {
   type MarketStrategy,
   type RadarFilters,
 } from '../types/market';
-import { formatPct, formatSignedInt } from '../utils/formatters';
+import { formatPct, formatSignedInt, formatTimestamp } from '../utils/formatters';
 import { FloatingTooltip } from './FloatingTooltip';
 import { HelpTooltip } from './HelpTooltip';
 
@@ -33,6 +33,8 @@ interface RightEngineSidebarProps {
   onSelectLeague: (league: string) => void;
   onRefreshLeagues: () => void;
   isLiveAlvaOnlySnapshot: boolean;
+  liveTradeEdgeCount: number;
+  liveTradeScannedAt: string | null;
   divineRefPriceEx: number;
 }
 
@@ -63,6 +65,8 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   onSelectLeague,
   onRefreshLeagues,
   isLiveAlvaOnlySnapshot,
+  liveTradeEdgeCount,
+  liveTradeScannedAt,
   divineRefPriceEx,
 }) => {
   const [payloadExpanded, setPayloadExpanded] = useState(false);
@@ -500,17 +504,31 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
             <HelpTooltip tooltipKey="flt_strategy" placement="left">
               <span className="text-[#8b95a8] cursor-help">Market Strategy</span>
             </HelpTooltip>
-            {isLiveAlvaOnlySnapshot && (
+            {liveTradeEdgeCount > 0 ? (
               <span
+                data-testid="sidebar-alva-trade-badge"
                 onMouseEnter={(e) =>
                   setStrategyTipRect(e.currentTarget.getBoundingClientRect())
                 }
                 onMouseLeave={() => setStrategyTipRect(null)}
-                className="inline-flex items-center gap-1 text-[10px] text-[#7dd3fc] cursor-help"
+                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded border border-[#1d5869] bg-[#0d2229] text-[10px] font-semibold text-[#7dd3fc] num cursor-help whitespace-nowrap"
               >
-                <Info className="w-3 h-3" />
-                <span>ALVA live</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#56c8e0] shrink-0" />
+                <span>ALVA + TRADE ({liveTradeEdgeCount}e)</span>
               </span>
+            ) : (
+              isLiveAlvaOnlySnapshot && (
+                <span
+                  onMouseEnter={(e) =>
+                    setStrategyTipRect(e.currentTarget.getBoundingClientRect())
+                  }
+                  onMouseLeave={() => setStrategyTipRect(null)}
+                  className="inline-flex items-center gap-1 text-[10px] text-[#7dd3fc] cursor-help"
+                >
+                  <Info className="w-3 h-3" />
+                  <span>ALVA live</span>
+                </span>
+              )
             )}
           </div>
           <HelpTooltip
@@ -798,13 +816,28 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         </div>
       </section>
 
-      <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={240}>
-        <div className="text-[11px] text-[#cbd5e1] leading-relaxed">
-          Live <span className="font-semibold text-[#56c8e0]">TRADE</span> prices
-          can be tested per-step inside the Chain Calculator — Hybrid currently
-          evaluates live{' '}
-          <span className="font-semibold text-[#e8b04b]">ALVA</span> loops.
-        </div>
+      <FloatingTooltip anchorRect={strategyTipRect} placement="left" maxWidth={260}>
+        {liveTradeEdgeCount > 0 ? (
+          <div className="space-y-1 text-[11px] leading-relaxed">
+            <div className="font-semibold text-[#7dd3fc]">
+              Live ALVA + TRADE Hybrid Graph ({liveTradeEdgeCount} TRADE edges)
+            </div>
+            <div className="text-[#cbd5e1]">
+              Conventional Bulk Trade hops cost <span className="text-[#4ade80] font-semibold">0 Gold</span> and are merged directly with Alva rates.
+            </div>
+            {liveTradeScannedAt && (
+              <div className="text-[10px] text-[#8b95a8] num pt-0.5 border-t border-[#1f2430]">
+                Synced: {formatTimestamp(liveTradeScannedAt)}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-[11px] text-[#cbd5e1] leading-relaxed">
+            Live <span className="font-semibold text-[#56c8e0]">TRADE</span> prices
+            can be synced via <span className="font-semibold text-[#e8b04b]">Trade Sync</span>{' '}
+            or tested per-step inside the Chain Calculator.
+          </div>
+        )}
       </FloatingTooltip>
     </aside>
   );

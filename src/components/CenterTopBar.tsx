@@ -29,6 +29,10 @@ interface CenterTopBarProps {
   onOpenSavePreset: () => void;
   onOpenHelp: () => void;
   onUpdateData: () => void;
+  liveTradeEdgeCount: number;
+  isScanningTrade: boolean;
+  bridgeConnected: boolean;
+  onOpenTradeSync: () => void;
 }
 
 export const CenterTopBar: React.FC<CenterTopBarProps> = ({
@@ -46,6 +50,10 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
   onOpenSavePreset,
   onOpenHelp,
   onUpdateData,
+  liveTradeEdgeCount,
+  isScanningTrade,
+  bridgeConnected,
+  onOpenTradeSync,
 }) => {
   const [statusRect, setStatusRect] = useState<DOMRect | null>(null);
 
@@ -235,6 +243,36 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
               }`}
             />
             <span>Update Data</span>
+          </button>
+        </HelpTooltip>
+
+        <HelpTooltip tooltipKey="top_trade_sync" placement="bottom">
+          <button
+            type="button"
+            data-testid="top-trade-sync-btn"
+            onClick={onOpenTradeSync}
+            className={`px-2 2xl:px-2.5 py-1.5 rounded border text-[11px] 2xl:text-xs font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer min-w-[92px] 2xl:min-w-[100px] ${
+              liveTradeEdgeCount > 0 || isScanningTrade
+                ? 'border-[#1d5869] bg-[#0d2229] hover:bg-[#122f38] text-[#7dd3fc]'
+                : 'border-[#232836] bg-[#141822] hover:bg-[#1b202d] hover:border-[#374156] text-[#cbd5e1]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                isScanningTrade
+                  ? 'bg-[#56c8e0] animate-pulse'
+                  : liveTradeEdgeCount > 0
+                    ? 'bg-[#56c8e0]'
+                    : bridgeConnected
+                      ? 'bg-[#4ade80]'
+                      : 'bg-[#647084]'
+              }`}
+            />
+            <span className="num">
+              {liveTradeEdgeCount > 0
+                ? `Trade: ${liveTradeEdgeCount}e`
+                : 'Trade Sync'}
+            </span>
           </button>
         </HelpTooltip>
       </div>
