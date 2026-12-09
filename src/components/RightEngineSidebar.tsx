@@ -32,7 +32,7 @@ interface RightEngineSidebarProps {
   isRefreshingLeagues: boolean;
   onSelectLeague: (league: string) => void;
   onRefreshLeagues: () => void;
-  isLiveAlvaOnlySnapshot: boolean;
+  isLiveAngeOnlySnapshot: boolean;
   liveTradeEdgeCount: number;
   liveTradeScannedAt: string | null;
   divineRefPriceEx: number;
@@ -40,7 +40,7 @@ interface RightEngineSidebarProps {
 
 const STRATEGY_OPTIONS: Array<{ id: MarketStrategy; label: string }> = [
   { id: 'HYBRID_MAX_1_TRADE', label: 'Hybrid ≤1T' },
-  { id: 'ALVA_ONLY', label: 'Alva Only' },
+  { id: 'ANGE_ONLY', label: 'Ange Only' },
   { id: 'ANY', label: 'Any' },
 ];
 
@@ -66,7 +66,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
   isRefreshingLeagues,
   onSelectLeague,
   onRefreshLeagues,
-  isLiveAlvaOnlySnapshot,
+  isLiveAngeOnlySnapshot,
   liveTradeEdgeCount,
   liveTradeScannedAt,
   divineRefPriceEx,
@@ -537,7 +537,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
             </HelpTooltip>
             {liveTradeEdgeCount > 0 ? (
               <span
-                data-testid="sidebar-alva-trade-badge"
+                data-testid="sidebar-ange-trade-badge"
                 onMouseEnter={(e) =>
                   setStrategyTipRect(e.currentTarget.getBoundingClientRect())
                 }
@@ -546,12 +546,12 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-[#56c8e0] shrink-0" />
                 <span>
-                  ALVA + TRADE ({liveTradeEdgeCount}{' '}
+                  ANGE + TRADE ({liveTradeEdgeCount}{' '}
                   {liveTradeEdgeCount === 1 ? 'pair' : 'pairs'})
                 </span>
               </span>
             ) : (
-              isLiveAlvaOnlySnapshot && (
+              isLiveAngeOnlySnapshot && (
                 <span
                   onMouseEnter={(e) =>
                     setStrategyTipRect(e.currentTarget.getBoundingClientRect())
@@ -560,7 +560,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
                   className="inline-flex items-center gap-1 text-[10px] text-[#7dd3fc] cursor-help"
                 >
                   <Info className="w-3 h-3" />
-                  <span>ALVA live</span>
+                  <span>ANGE live</span>
                 </span>
               )
             )}
@@ -921,7 +921,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
         {liveTradeEdgeCount > 0 ? (
           <div className="space-y-1 text-[11px] leading-relaxed">
             <div className="font-semibold text-[#7dd3fc]">
-              Live ALVA + TRADE Hybrid Graph
+              Live ANGE + TRADE Hybrid Graph
             </div>
             <div className="text-[#cbd5e1]">
               <span className="num font-semibold text-[#e5e7eb]">
@@ -929,7 +929,7 @@ export const RightEngineSidebar: React.FC<RightEngineSidebarProps> = ({
               </span>{' '}
               live Bulk Trade{' '}
               {liveTradeEdgeCount === 1 ? 'pair' : 'pairs'} merged into the
-              graph alongside Alva rates (
+              graph alongside Ange rates (
               <span className="text-[#4ade80] font-semibold">0 Gold</span> on
               TRADE hops).
             </div>

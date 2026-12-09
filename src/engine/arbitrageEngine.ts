@@ -1,6 +1,13 @@
+import {
+  normalizeMarketStrategy,
+  normalizeMarketType,
+  resolveBaselineItemGoldFee,
+  resolveEffectiveGoldFee,
+} from '../data/goldFees';
 import type {
   EngineDiagnostics,
   Item,
+  ItemCategory,
   LoopOverrides,
   LoopSimulationResult,
   MarketEdge,
@@ -67,6 +74,7 @@ export interface SimulateLoopParams {
   itemMap: Map<string, Item>;
   budgetUnits: number;
   customGoldFees?: Record<string, number>;
+  categoryGoldFees?: Partial<Record<ItemCategory, number>>;
   overrides?: LoopOverrides;
   liqWarnPct?: number;
 }
@@ -76,6 +84,7 @@ export function simulateLoop({
   itemMap,
   budgetUnits,
   customGoldFees,
+  categoryGoldFees,
   overrides,
   liqWarnPct = DEFAULT_LIQ_WARN_PCT,
 }: SimulateLoopParams): LoopSimulationResult {
@@ -100,9 +109,13 @@ export function simulateLoop({
     const toItem = itemMap.get(edge.to)!;
     const stepOverride = overrides?.steps?.[i];
 
-    const effectiveMarket: MarketType = stepOverride?.market ?? edge.market;
+    const baseEdgeMarket: MarketType = normalizeMarketType(edge.market);
+    const effectiveMarket: MarketType =
+      stepOverride?.market !== undefined
+        ? normalizeMarketType(stepOverride.market)
+        : baseEdgeMarket;
     const isMarketModified =
-      stepOverride?.market !== undefined && stepOverride.market !== edge.market;
+      stepOverride?.market !== undefined && effectiveMarket !== baseEdgeMarket;
 
     const effectiveGive =
       stepOverride?.give !== undefined ? stepOverride.give : edge.instantGive;
@@ -120,25 +133,27 @@ export function simulateLoop({
           edge.instantGet
         ));
 
-    const baseGoldFee =
-      customGoldFees && customGoldFees[toItem.id] !== undefined
-        ? customGoldFees[toItem.id]
-        : toItem.defaultGoldFeePerUnit;
+    const baseGoldFee = resolveBaselineItemGoldFee(
+      toItem,
+      customGoldFees,
+      categoryGoldFees
+    );
+
+    const resolvedAngeFee = resolveEffectiveGoldFee(toItem, {
+      stepOverrideFee: stepOverride?.goldFeePerUnit,
+      userItemGoldFees: customGoldFees,
+      categoryGoldFees,
+    });
 
     const effectiveGoldFeePerUnit =
-      effectiveMarket === 'ALVA'
-        ? Math.max(
-            0,
-            Number.isFinite(stepOverride?.goldFeePerUnit ?? baseGoldFee)
-              ? Math.round(stepOverride?.goldFeePerUnit ?? baseGoldFee)
-              : 0
-          )
+      effectiveMarket === 'ANGE'
+        ? Math.max(0, Number.isFinite(resolvedAngeFee) ? Math.round(resolvedAngeFee) : 0)
         : 0;
 
     const isGoldModified =
-      effectiveMarket === 'ALVA' &&
+      effectiveMarket === 'ANGE' &&
       stepOverride?.goldFeePerUnit !== undefined &&
-      stepOverride.goldFeePerUnit !== baseGoldFee;
+      Math.round(stepOverride.goldFeePerUnit) !== baseGoldFee;
 
     if (effectiveMarket === 'TRADE') {
       tradeStepCount += 1;
@@ -177,7 +192,7 @@ export function simulateLoop({
         );
         leftover = Math.max(0, inputUnits - spent);
         stepGold =
-          effectiveMarket === 'ALVA' ? received * effectiveGoldFeePerUnit : 0;
+          effectiveMarket === 'ANGE' ? received * effectiveGoldFeePerUnit : 0;
         stepExecutable = true;
       } else {
         allExecutable = false;
@@ -274,7 +289,8 @@ export function pruneMatchingOverrides(
   edges: MarketEdge[],
   itemMap: Map<string, Item>,
   defaultBudgetUnits: number,
-  customGoldFees?: Record<string, number>
+  customGoldFees?: Record<string, number>,
+  categoryGoldFees?: Partial<Record<ItemCategory, number>>
 ): LoopOverrides | undefined {
   if (!overrides) return undefined;
 
@@ -292,16 +308,18 @@ export function pruneMatchingOverrides(
 
     const toItem = itemMap.get(edge.to);
     const baseGoldFee = toItem
-      ? customGoldFees?.[toItem.id] !== undefined
-        ? customGoldFees[toItem.id]
-        : toItem.defaultGoldFeePerUnit
+      ? resolveBaselineItemGoldFee(toItem, customGoldFees, categoryGoldFees)
       : 0;
 
+    const baseEdgeMarket = normalizeMarketType(edge.market);
     const nextStepOv: StepOverride = {};
-    if (stepOv.market !== undefined && stepOv.market !== edge.market) {
-      nextStepOv.market = stepOv.market;
+    if (stepOv.market !== undefined) {
+      const normalizedOvMarket = normalizeMarketType(stepOv.market);
+      if (normalizedOvMarket !== baseEdgeMarket) {
+        nextStepOv.market = normalizedOvMarket;
+      }
     }
-    const effectiveMarket = nextStepOv.market ?? edge.market;
+    const effectiveMarket = nextStepOv.market ?? baseEdgeMarket;
     const hasRateOv = stepOv.give !== undefined || stepOv.get !== undefined;
     if (hasRateOv) {
       const candGive = stepOv.give ?? edge.instantGive;
@@ -330,11 +348,11 @@ export function pruneMatchingOverrides(
       }
     }
     if (
-      effectiveMarket === 'ALVA' &&
+      effectiveMarket === 'ANGE' &&
       stepOv.goldFeePerUnit !== undefined &&
-      stepOv.goldFeePerUnit !== baseGoldFee
+      Math.round(stepOv.goldFeePerUnit) !== baseGoldFee
     ) {
-      nextStepOv.goldFeePerUnit = stepOv.goldFeePerUnit;
+      nextStepOv.goldFeePerUnit = Math.round(stepOv.goldFeePerUnit);
     }
 
     if (Object.keys(nextStepOv).length > 0) {
@@ -403,7 +421,8 @@ export function scanArbitrageLoops(
   filters: RadarFilters,
   customGoldFees?: Record<string, number>,
   loopOverridesMap?: Record<string, LoopOverrides>,
-  skipFallbackProbe = false
+  skipFallbackProbe = false,
+  categoryGoldFees?: Partial<Record<ItemCategory, number>>
 ): ScanResult {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
@@ -411,10 +430,11 @@ export function scanArbitrageLoops(
   const minVol = Math.max(0, Number.isFinite(filters.minHourlyVolumeEx) ? filters.minHourlyVolumeEx : 0);
   const maxSteps = filters.maxSteps;
   const safeBudgetEx = Number.isFinite(filters.budgetEx) && filters.budgetEx > 0 ? filters.budgetEx : 0;
+  const strategy = normalizeMarketStrategy(filters.marketStrategy);
   const maxTradeSteps =
-    filters.marketStrategy === 'ALVA_ONLY'
+    strategy === 'ANGE_ONLY'
       ? 0
-      : filters.marketStrategy === 'HYBRID_MAX_1_TRADE'
+      : strategy === 'HYBRID_MAX_1_TRADE'
         ? 1
         : Number.POSITIVE_INFINITY;
 
@@ -431,7 +451,7 @@ export function scanArbitrageLoops(
       const toItem = itemMap.get(edge.to);
       if (!toItem || !filters.enabledCategories[toItem.category]) continue;
       if (edge.hourlyVolumeEx < minVol) continue;
-      if (filters.marketStrategy === 'ALVA_ONLY' && edge.market === 'TRADE') continue;
+      if (strategy === 'ANGE_ONLY' && normalizeMarketType(edge.market) === 'TRADE') continue;
       if (edge.instantGive <= 0 || edge.instantGet <= 0) continue;
       filtered.push(edge);
       eligibleEdgesCount += 1;
@@ -519,6 +539,7 @@ export function scanArbitrageLoops(
                 itemMap,
                 budgetUnits: effectiveBudget,
                 customGoldFees,
+                categoryGoldFees,
                 overrides: loopOverride,
                 liqWarnPct: filters.liqWarnPct,
               });
@@ -601,7 +622,8 @@ export function scanArbitrageLoops(
       { ...filters, minHourlyVolumeEx: 10 },
       customGoldFees,
       loopOverridesMap,
-      true
+      true,
+      categoryGoldFees
     );
     hiddenByMinLiqCount = probe.loops.length;
   }

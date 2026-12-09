@@ -121,7 +121,7 @@ test('parseExchangeOffersAndTrim filters AFK, skips top price-fixers, takes medi
     skipTopOffers: 3,
     skipAfk: true,
     minBulkStock: 25,
-    alvaHourlyVolumeEx: 500,
+    angeHourlyVolumeEx: 500,
   });
 
   assert.equal(res.offersFound, 9); // 1 AFK excluded
@@ -130,7 +130,7 @@ test('parseExchangeOffersAndTrim filters AFK, skips top price-fixers, takes medi
   assert.equal(res.edge.instantGive, 2);
   assert.equal(res.edge.instantGet, 1);
   assert.equal(res.edge.minBulkStock, 25);
-  assert.equal(res.edge.hourlyVolumeEx, 500); // capped at Alva hourly volume
+  assert.equal(res.edge.hourlyVolumeEx, 500); // capped at Ange hourly volume
 });
 
 test('parseExchangeOffersAndTrim handles < skipTop + 1 conservative fallback, < 2 skip, and >4x outlier rejection', () => {
@@ -205,7 +205,7 @@ test('parseExchangeOffersAndTrim handles < skipTop + 1 conservative fallback, < 
   assert.ok(outlier.skipReason?.includes('Outlier rejected'));
 });
 
-test('normalizeOfferRatio normalizes both integers and decimals to Alva unit-1 ratios', () => {
+test('normalizeOfferRatio normalizes both integers and decimals to Ange unit-1 ratios', () => {
   assert.deepEqual(normalizeOfferRatio(30, 15), { give: 2, get: 1 });
   assert.deepEqual(normalizeOfferRatio(1.5, 1), { give: 1.5, get: 1 });
   assert.deepEqual(normalizeOfferRatio(31, 3), { give: 10.33, get: 1 });
@@ -352,9 +352,9 @@ test('live GGG static tag sync overrides fallback tags for both scanner and trad
   );
 });
 
-test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops with 0g entry', () => {
-  const alvaOnlySnapshot: MarketSnapshot = {
-    version: 7,
+test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ANGE cross-market loops with 0g entry', () => {
+  const angeOnlySnapshot: MarketSnapshot = {
+    version: 8,
     source: 'live-poeninja',
     league: 'Forbidden Rites',
     updatedAt: new Date().toISOString(),
@@ -365,7 +365,9 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
         shortName: 'Ex',
         category: 'currency',
         isBaseCurrency: true,
-        defaultGoldFeePerUnit: 80,
+        defaultGoldFeePerUnit: 120,
+        goldFeePerUnit: 120,
+        goldFeeSource: 'poe2db',
         refPriceEx: 1,
       },
       {
@@ -374,16 +376,18 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
         shortName: 'D.Para',
         category: 'distilled',
         isBaseCurrency: false,
-        defaultGoldFeePerUnit: 200,
+        defaultGoldFeePerUnit: 250,
+        goldFeePerUnit: 250,
+        goldFeeSource: 'fallback',
         refPriceEx: 10,
       },
     ],
     edges: [
       {
-        id: 'alva_ex_para',
+        id: 'ange_ex_para',
         from: 'exalted',
         to: 'paranoia',
-        market: 'ALVA',
+        market: 'ANGE',
         instantGive: 11,
         instantGet: 1,
         limitGive: null,
@@ -392,10 +396,10 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
         updatedAt: new Date().toISOString(),
       },
       {
-        id: 'alva_para_ex',
+        id: 'ange_para_ex',
         from: 'paranoia',
         to: 'exalted',
-        market: 'ALVA',
+        market: 'ANGE',
         instantGive: 1,
         instantGet: 11,
         limitGive: null,
@@ -420,7 +424,7 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
     updatedAt: new Date().toISOString(),
   };
 
-  const merged = mergeTradeEdgesIntoSnapshot(alvaOnlySnapshot, [tradeEdge]);
+  const merged = mergeTradeEdgesIntoSnapshot(angeOnlySnapshot, [tradeEdge]);
   const graph = buildGraphIndex(merged);
   const filters = createDefaultFilters();
   const scan = scanArbitrageLoops(graph, filters);
@@ -428,7 +432,7 @@ test('mergeTradeEdgesIntoSnapshot unlocks live TRADE -> ALVA cross-market loops 
   assert.equal(scan.loops.length, 1);
   assert.equal(scan.loops[0].steps[0].effectiveMarket, 'TRADE');
   assert.equal(scan.loops[0].steps[0].stepGold, 0);
-  assert.equal(scan.loops[0].steps[1].effectiveMarket, 'ALVA');
+  assert.equal(scan.loops[0].steps[1].effectiveMarket, 'ANGE');
   assert.equal(scan.loops[0].netProfit, 30); // 300 Ex -> 30 D.Para (0g) -> 330 Ex (+30 Ex)
 });
 

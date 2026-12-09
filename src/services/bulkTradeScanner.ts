@@ -1,3 +1,4 @@
+import { normalizeMarketType } from '../data/goldFees';
 import { resolvePoe2TradeTag } from '../data/poeTradeTags';
 import type {
   Item,
@@ -56,7 +57,7 @@ export interface ScanPairTask {
   haveTag: string;
   wantTag: string;
   minStock: number;
-  alvaHourlyVolumeEx?: number;
+  angeHourlyVolumeEx?: number;
 }
 
 export interface ScanLogEntry {
@@ -343,7 +344,7 @@ export function decimalToRatio(rate: number): { give: number; get: number } {
 
 /**
  * Normalizes raw offer amounts (`exchangeAmount` paid : `itemAmount` received)
- * into Alva-compatible unit-1 ratios (`1 : X` or `X : 1`, up to 2 decimals).
+ * into Ange-compatible unit-1 ratios (`1 : X` or `X : 1`, up to 2 decimals).
  */
 export function normalizeOfferRatio(
   exchangeAmount: number,
@@ -513,20 +514,20 @@ export function selectScanPairs(
     itemMap.set(item.id, item);
   }
 
-  // Compute max Alva hourly volume per item & per directed pair from current snapshot
+  // Compute max Ange hourly volume per item & per directed pair from current snapshot
   const itemMaxVol = new Map<string, number>();
-  const pairAlvaVol = new Map<string, number>();
+  const pairAngeVol = new Map<string, number>();
 
   for (const edge of snapshot.edges) {
-    if (edge.market !== 'ALVA') continue;
+    if (normalizeMarketType(edge.market) !== 'ANGE') continue;
     const prevFrom = itemMaxVol.get(edge.from) ?? 0;
     if (edge.hourlyVolumeEx > prevFrom) itemMaxVol.set(edge.from, edge.hourlyVolumeEx);
     const prevTo = itemMaxVol.get(edge.to) ?? 0;
     if (edge.hourlyVolumeEx > prevTo) itemMaxVol.set(edge.to, edge.hourlyVolumeEx);
 
     const pKey = `${edge.from}->${edge.to}`;
-    const prevPair = pairAlvaVol.get(pKey) ?? 0;
-    if (edge.hourlyVolumeEx > prevPair) pairAlvaVol.set(pKey, edge.hourlyVolumeEx);
+    const prevPair = pairAngeVol.get(pKey) ?? 0;
+    if (edge.hourlyVolumeEx > prevPair) pairAngeVol.set(pKey, edge.hourlyVolumeEx);
   }
 
   const exalted = itemMap.get('exalted');
@@ -579,9 +580,9 @@ export function selectScanPairs(
     const wantTag = resolvePoe2TradeTag(toItem);
     if (!haveTag || !wantTag || haveTag === wantTag) return;
 
-    const alvaVol =
-      pairAlvaVol.get(key) ??
-      pairAlvaVol.get(`${toItem.id}->${fromItem.id}`) ??
+    const angeVol =
+      pairAngeVol.get(key) ??
+      pairAngeVol.get(`${toItem.id}->${fromItem.id}`) ??
       itemMaxVol.get(toItem.id);
 
     tasks.push({
@@ -590,7 +591,7 @@ export function selectScanPairs(
       haveTag,
       wantTag,
       minStock: computeDynamicMinStock(toItem, budgetEx),
-      alvaHourlyVolumeEx: alvaVol,
+      angeHourlyVolumeEx: angeVol,
     });
   };
 
@@ -639,6 +640,8 @@ export function parseExchangeOffersAndTrim(params: {
   skipTopOffers: number;
   skipAfk: boolean;
   minBulkStock: number;
+  angeHourlyVolumeEx?: number;
+  /** @deprecated legacy alias for angeHourlyVolumeEx */
   alvaHourlyVolumeEx?: number;
   updatedAt?: string;
 }): OfferTrimResult {
@@ -649,9 +652,11 @@ export function parseExchangeOffersAndTrim(params: {
     skipTopOffers,
     skipAfk,
     minBulkStock,
+    angeHourlyVolumeEx,
     alvaHourlyVolumeEx,
     updatedAt = new Date().toISOString(),
   } = params;
+  const effectiveAngeVol = angeHourlyVolumeEx ?? alvaHourlyVolumeEx;
 
   if (!data || typeof data !== 'object') {
     return { edge: null, offersFound: 0, skipReason: 'Empty response payload' };
@@ -783,13 +788,13 @@ export function parseExchangeOffersAndTrim(params: {
   );
   let conservativeVolEx = Math.max(25, Math.round(visibleStockValueEx));
   if (
-    alvaHourlyVolumeEx !== undefined &&
-    Number.isFinite(alvaHourlyVolumeEx) &&
-    alvaHourlyVolumeEx > 0
+    effectiveAngeVol !== undefined &&
+    Number.isFinite(effectiveAngeVol) &&
+    effectiveAngeVol > 0
   ) {
     conservativeVolEx = Math.min(
       conservativeVolEx,
-      Math.max(50, Math.round(alvaHourlyVolumeEx))
+      Math.max(50, Math.round(effectiveAngeVol))
     );
   }
 
@@ -816,7 +821,7 @@ export function parseExchangeOffersAndTrim(params: {
 
 /**
  * Merges live scanned `TRADE` edges alongside a snapshot's existing edges without mutating inputs.
- * Preserves all `ALVA` edges and replaces any older `TRADE` edges for the same `from -> to` pair.
+ * Preserves all `ANGE` edges and replaces any older `TRADE` edges for the same `from -> to` pair.
  */
 export function mergeTradeEdgesIntoSnapshot(
   baseSnapshot: MarketSnapshot,
@@ -1136,7 +1141,7 @@ export async function runBulkTradeScan(
         skipTopOffers: config.skipTopOffers,
         skipAfk: config.skipAfk,
         minBulkStock: task.minStock,
-        alvaHourlyVolumeEx: task.alvaHourlyVolumeEx,
+        angeHourlyVolumeEx: task.angeHourlyVolumeEx,
         updatedAt: new Date().toISOString(),
       });
 

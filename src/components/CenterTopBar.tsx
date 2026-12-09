@@ -62,7 +62,7 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
     !isLiveSuccess && dataSourceMode === 'LIVE' && Boolean(snapshot.isFallback);
 
   const statusLabel = isLiveSuccess
-    ? 'Live · Alva'
+    ? 'Live · Ange'
     : isMockFallback
       ? 'Mock Fallback'
       : 'Mock Data';
@@ -81,9 +81,9 @@ export const CenterTopBar: React.FC<CenterTopBarProps> = ({
 
   const providerLabel =
     snapshot.source === 'live-poeninja'
-      ? 'poe.ninja (Live Alva Exchange)'
+      ? 'poe.ninja (Live Ange Exchange)'
       : snapshot.source === 'live-poe2scout'
-        ? 'poe2scout (Live Alva Exchange)'
+        ? 'poe2scout (Live Ange Exchange)'
         : isMockFallback
           ? 'Deterministic Mock Snapshot (Fallback)'
           : 'Deterministic Mock Snapshot';

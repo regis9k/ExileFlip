@@ -1,7 +1,12 @@
+import {
+  normalizeMarketType,
+  resolveDefaultItemGoldFee,
+} from '../data/goldFees';
 import { createMockSnapshot } from '../data/mockMarketData';
 import {
   ALL_CATEGORIES,
   type DataSourceMode,
+  type GoldFeeSource,
   type Item,
   type ItemCategory,
   type LastApiError,
@@ -33,10 +38,32 @@ const VALID_CATEGORIES = new Set<string>(ALL_CATEGORIES);
 function normalizeSnapshotEdges(snapshot: MarketSnapshot): MarketSnapshot {
   return {
     ...snapshot,
+    items: snapshot.items.map((item) => {
+      if (item.goldFeePerUnit !== undefined && item.goldFeeSource !== undefined) {
+        return item;
+      }
+      const resolved = resolveDefaultItemGoldFee(item.name, item.category);
+      const fee =
+        item.goldFeePerUnit !== undefined && Number.isFinite(item.goldFeePerUnit)
+          ? Math.round(item.goldFeePerUnit)
+          : resolved.goldFeePerUnit;
+      return {
+        ...item,
+        defaultGoldFeePerUnit: fee,
+        goldFeePerUnit: fee,
+        goldFeeSource: item.goldFeeSource ?? resolved.goldFeeSource,
+      };
+    }),
     edges: snapshot.edges.map((edge) => {
+      const normalizedMarket = normalizeMarketType(edge.market);
       const norm = normalizeToUnitRatio(edge.instantGive, edge.instantGet);
-      if (!norm.valid) return edge;
+      if (!norm.valid) {
+        return normalizedMarket === edge.market
+          ? edge
+          : { ...edge, market: normalizedMarket };
+      }
       if (
+        normalizedMarket === edge.market &&
         edge.instantGive === norm.unitGive &&
         edge.instantGet === norm.unitGet
       ) {
@@ -44,6 +71,7 @@ function normalizeSnapshotEdges(snapshot: MarketSnapshot): MarketSnapshot {
       }
       return {
         ...edge,
+        market: normalizedMarket,
         instantGive: norm.unitGive,
         instantGet: norm.unitGet,
       };
@@ -69,7 +97,22 @@ function normalizeExternalSnapshotPayload(
         ? (rec.category as ItemCategory)
         : 'currency';
     const refPriceEx = Number(rec.refPriceEx);
-    const defaultGoldFeePerUnit = Number(rec.defaultGoldFeePerUnit ?? 40);
+    const fallbackGold = resolveDefaultItemGoldFee(rec.name, category);
+    const rawGold =
+      rec.goldFeePerUnit !== undefined
+        ? Number(rec.goldFeePerUnit)
+        : rec.defaultGoldFeePerUnit !== undefined
+          ? Number(rec.defaultGoldFeePerUnit)
+          : fallbackGold.goldFeePerUnit;
+    const resolvedGoldFee =
+      Number.isFinite(rawGold) && rawGold >= 0
+        ? Math.round(rawGold)
+        : fallbackGold.goldFeePerUnit;
+    const goldFeeSource: GoldFeeSource =
+      rec.goldFeeSource === 'poe2db' || rec.goldFeeSource === 'fallback'
+        ? rec.goldFeeSource
+        : fallbackGold.goldFeeSource;
+
     items.push({
       id: rec.id,
       name: rec.name,
@@ -79,10 +122,9 @@ function normalizeExternalSnapshotPayload(
           : rec.name.slice(0, 10),
       category,
       isBaseCurrency: Boolean(rec.isBaseCurrency),
-      defaultGoldFeePerUnit:
-        Number.isFinite(defaultGoldFeePerUnit) && defaultGoldFeePerUnit >= 0
-          ? Math.round(defaultGoldFeePerUnit)
-          : 40,
+      defaultGoldFeePerUnit: resolvedGoldFee,
+      goldFeePerUnit: resolvedGoldFee,
+      goldFeeSource,
       refPriceEx:
         Number.isFinite(refPriceEx) && refPriceEx > 0 ? refPriceEx : 1,
       ...(typeof rec.poeNinjaId === 'string' && rec.poeNinjaId.length > 0
@@ -137,7 +179,7 @@ function normalizeExternalSnapshotPayload(
           : `imp_${i}_${rec.from}_${rec.to}`,
       from: rec.from,
       to: rec.to,
-      market: rec.market === 'TRADE' ? 'TRADE' : 'ALVA',
+      market: normalizeMarketType(rec.market),
       instantGive: norm.unitGive,
       instantGet: norm.unitGet,
       limitGive: typeof rec.limitGive === 'number' ? rec.limitGive : null,

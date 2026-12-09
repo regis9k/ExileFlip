@@ -10,7 +10,7 @@ export interface NormalizedUnitRatio {
 export const RATIO_MATCH_EPS = 1e-4;
 
 /**
- * Smart rounding matching Path of Exile 2's Alva Currency Exchange display:
+ * Smart rounding matching Path of Exile 2's Ange Currency Exchange display:
  * - Values >= 1000 round to nearest integer (e.g. 1000, 1250)
  * - Values < 1000 round to up to 2 decimal places without trailing zeros (e.g. 4, 8.89, 10.33)
  */
@@ -25,7 +25,7 @@ export function roundSmart(n: number): number {
 
 /**
  * Normalizes any positive exchange ratio (`give : get`) so the smaller side is `1`
- * and the larger side is rounded with `roundSmart`, matching Alva's in-game Market Ratio.
+ * and the larger side is rounded with `roundSmart`, matching Ange's in-game Market Ratio.
  */
 export function normalizeToUnitRatio(
   give: number,
@@ -88,16 +88,19 @@ export function formatUnitValue(n: number): string {
 }
 
 /**
- * Returns Alva's exact in-game "Market Ratio" banner string (`I WANT : I HAVE`, i.e., `Get : Give`)
+ * Returns Ange's exact in-game "Market Ratio" banner string (`I WANT : I HAVE`, i.e., `Get : Give`)
  * with the smaller side normalized to `1`.
  * Example: Give 8.89 Ex : Get 1 Vaal -> "1 : 8.89"
  * Example: Give 1 Div : Get 1000 Ex -> "1000 : 1"
  */
-export function formatAlvaMarketRatio(give: number, get: number): string {
+export function formatAngeMarketRatio(give: number, get: number): string {
   const norm = normalizeToUnitRatio(give, get);
   if (!norm.valid) return '— : —';
   return `${formatUnitValue(norm.unitGet)} : ${formatUnitValue(norm.unitGive)}`;
 }
+
+/** @deprecated Use formatAngeMarketRatio */
+export const formatAlvaMarketRatio = formatAngeMarketRatio;
 
 /**
  * Parses user-typed decimal ratio input accepting both `.` and `,` separators

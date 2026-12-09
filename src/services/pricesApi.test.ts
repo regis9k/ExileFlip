@@ -11,6 +11,7 @@ import {
   normalizeItemImageUrl,
   normalizeToUnitRatio as apiNormalizeToUnitRatio,
   orientRateWithSanityCheck,
+  parsePoe2dbGoldFeesHtml,
   parsePoeNinjaCategory,
   parsePoeNinjaDetailsPairs,
   parsePoeNinjaIndexStateLeagues,
@@ -728,3 +729,111 @@ test('classifyPricesApiFailure distinguishes preview 404/Vite HTML from real Ver
   assert.equal(rBadJson.isPreviewFallback, false);
   assert.equal(rBadJson.lastApiError?.status, 'invalid-json');
 });
+
+test('parsePoe2dbGoldFeesHtml parses poe2db table rows with commas & HTML entities and handles malformed HTML safely', () => {
+  const sampleHtml = `
+    <html><body>
+      <table>
+        <thead><tr><th>Item</th><th>Gold</th></tr></thead>
+        <tbody>
+          <tr><td><a href="/Exalted_Orb"><img src="x.png"/>Exalted Orb</a></td><td>120</td></tr>
+          <tr><td><a href="/Divine_Orb">Divine Orb</a></td><td>800</td></tr>
+          <tr><td><a href="/Mirror_of_Kalandra">Mirror of Kalandra</a></td><td>25,000</td></tr>
+          <tr><td><a href="/Hinekoras_Lock">Hinekora&#39;s Lock</a></td><td>6,000</td></tr>
+          <tr><td><a href="/Breachstone">Breachstone</a></td><td>1,500</td></tr>
+          <tr><td><a href="/Broken_Row">Broken Row</a></td><td>not-a-number</td></tr>
+        </tbody>
+      </table>
+    </body></html>
+  `;
+
+  const parsed = parsePoe2dbGoldFeesHtml(sampleHtml);
+  assert.equal(parsed['exalted orb'], 120);
+  assert.equal(parsed['divine orb'], 800);
+  assert.equal(parsed['mirror of kalandra'], 25000);
+  assert.equal(parsed["hinekora's lock"], 6000);
+  assert.equal(parsed['breachstone'], 1500);
+  assert.equal(parsed['broken row'], undefined);
+
+  // Empty / malformed HTML fails safely without throwing
+  assert.deepEqual(parsePoe2dbGoldFeesHtml(''), {});
+  assert.deepEqual(parsePoe2dbGoldFeesHtml('<div>no tables here</div>'), {});
+});
+
+test('buildLiveGraph attaches per-item goldFeePerUnit, goldFeeSource (poe2db vs fallback), and emits ANGE edges', () => {
+  const records: ParsedUpstreamRecord[] = [
+    {
+      id: 'exalted',
+      name: 'Exalted Orb',
+      category: 'currency',
+      refPriceEx: 1,
+      hourlyVolumeEx: 5000,
+    },
+    {
+      id: 'divine',
+      name: 'Divine Orb',
+      category: 'currency',
+      refPriceEx: 360,
+      hourlyVolumeEx: 8000,
+    },
+    {
+      id: 'breachstone',
+      name: 'Breachstone',
+      category: 'fragments',
+      refPriceEx: 60,
+      hourlyVolumeEx: 1200,
+    },
+    {
+      id: 'custom_essence',
+      name: 'Greater Essence of Torment',
+      category: 'essences',
+      refPriceEx: 15,
+      hourlyVolumeEx: 400,
+    },
+    {
+      id: 'unknown_omen',
+      name: 'Omen of Unseen Fate',
+      category: 'omens',
+      refPriceEx: 90,
+      hourlyVolumeEx: 300,
+    },
+  ];
+
+  const livePoe2dbMap: Record<string, number> = {
+    'exalted orb': 125, // custom live value to prove live map overrides fallback
+    'divine orb': 800,
+  };
+
+  const graph = buildLiveGraph(
+    records,
+    '2026-12-09T10:00:00.000Z',
+    [],
+    livePoe2dbMap
+  );
+
+  const byId = new Map(graph.items.map((i) => [i.id, i]));
+  assert.equal(graph.goldFeesMatchedCount, 2);
+
+  // Live poe2db matches
+  assert.equal(byId.get('exalted')?.goldFeePerUnit, 125);
+  assert.equal(byId.get('exalted')?.goldFeeSource, 'poe2db');
+  assert.equal(byId.get('divine')?.goldFeePerUnit, 800);
+  assert.equal(byId.get('divine')?.goldFeeSource, 'poe2db');
+
+  // Verified fallback map match (Breachstone = 1500g)
+  assert.equal(byId.get('breachstone')?.goldFeePerUnit, 1500);
+  assert.equal(byId.get('breachstone')?.goldFeeSource, 'fallback');
+
+  // Name-pattern match (Greater Essence = 500g)
+  assert.equal(byId.get('custom_essence')?.goldFeePerUnit, 500);
+  assert.equal(byId.get('custom_essence')?.goldFeeSource, 'fallback');
+
+  // Category fallback match (omens = 600g)
+  assert.equal(byId.get('unknown_omen')?.goldFeePerUnit, 600);
+  assert.equal(byId.get('unknown_omen')?.goldFeeSource, 'fallback');
+
+  // All emitted edges use ANGE
+  assert.ok(graph.edges.length > 0);
+  assert.ok(graph.edges.every((e) => e.market === 'ANGE'));
+});
+

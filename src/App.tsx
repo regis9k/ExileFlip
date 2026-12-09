@@ -39,6 +39,7 @@ import {
   createDefaultFilters,
   decodeFiltersFromHash,
   encodeFiltersToHash,
+  loadCategoryGoldFees,
   loadCustomGoldFees,
   loadDataSourceMode,
   loadLiqWarnPct,
@@ -47,6 +48,8 @@ import {
   loadPresetStore,
   loadSelectedLeague,
   loadUiPrefs,
+  parseImportedPresetBackup,
+  saveCategoryGoldFees,
   saveCustomGoldFees,
   saveDataSourceMode,
   saveLiqWarnPct,
@@ -55,10 +58,11 @@ import {
   savePresetStore,
   saveSelectedLeague,
   saveUiPrefs,
-  validateImportedPresetStore,
+  serializePresetBackup,
 } from './services/storageService';
 import type {
   DataSourceMode,
+  ItemCategory,
   LoopOverrides,
   LoopSimulationResult,
   MarketEdge,
@@ -146,6 +150,9 @@ export default function App() {
   const [customGoldFees, setCustomGoldFees] = useState<Record<string, number>>(
     () => loadCustomGoldFees()
   );
+  const [categoryGoldFees, setCategoryGoldFees] = useState<
+    Partial<Record<ItemCategory, number>>
+  >(() => loadCategoryGoldFees());
   const [uiPrefs, setUiPrefs] = useState(() => loadUiPrefs());
   const [pinnedLoopKeys, setPinnedLoopKeys] = useState<string[]>(() =>
     loadPinnedLoops()
@@ -333,6 +340,10 @@ export default function App() {
   }, [customGoldFees]);
 
   useEffect(() => {
+    saveCategoryGoldFees(categoryGoldFees);
+  }, [categoryGoldFees]);
+
+  useEffect(() => {
     saveUiPrefs(uiPrefs);
   }, [uiPrefs]);
 
@@ -360,7 +371,7 @@ export default function App() {
     [effectiveSnapshot]
   );
 
-  const isLiveAlvaOnlySnapshot = useMemo(
+  const isLiveAngeOnlySnapshot = useMemo(
     () =>
       effectiveSnapshot.source !== 'mock' &&
       !effectiveSnapshot.edges.some((e) => e.market === 'TRADE'),
@@ -397,9 +408,11 @@ export default function App() {
         graphIndex,
         filters,
         customGoldFees,
-        loopOverridesMap
+        loopOverridesMap,
+        false,
+        categoryGoldFees
       ),
-    [graphIndex, filters, customGoldFees, loopOverridesMap]
+    [graphIndex, filters, customGoldFees, loopOverridesMap, categoryGoldFees]
   );
 
   // Selected loop + baseline simulation for Chain Calculator Drawer
@@ -443,6 +456,7 @@ export default function App() {
         itemMap: graphIndex.itemMap,
         budgetUnits: effectiveBudget,
         customGoldFees,
+        categoryGoldFees,
         overrides,
         liqWarnPct: filters.liqWarnPct,
       });
@@ -452,6 +466,7 @@ export default function App() {
         itemMap: graphIndex.itemMap,
         budgetUnits: effectiveBudget,
         customGoldFees,
+        categoryGoldFees,
         liqWarnPct: filters.liqWarnPct,
       });
 
@@ -466,6 +481,7 @@ export default function App() {
       filters.budgetEx,
       filters.liqWarnPct,
       customGoldFees,
+      categoryGoldFees,
       loopOverridesMap,
     ]);
 
@@ -507,6 +523,7 @@ export default function App() {
         itemMap: graphIndex.itemMap,
         budgetUnits: effectiveBudget,
         customGoldFees,
+        categoryGoldFees,
         overrides: ov,
         liqWarnPct: filters.liqWarnPct,
       });
@@ -533,6 +550,7 @@ export default function App() {
     filters.budgetEx,
     filters.liqWarnPct,
     customGoldFees,
+    categoryGoldFees,
   ]);
 
   // Handlers
@@ -607,7 +625,8 @@ export default function App() {
               edges,
               graphIndex.itemMap,
               defaultBudgetUnits,
-              customGoldFees
+              customGoldFees,
+              categoryGoldFees
             );
           }
         }
@@ -621,7 +640,7 @@ export default function App() {
         return copy;
       });
     },
-    [graphIndex, filters.budgetEx, customGoldFees]
+    [graphIndex, filters.budgetEx, customGoldFees, categoryGoldFees]
   );
 
   const handleResetLoopOverrides = useCallback((loopKey: string) => {
@@ -876,7 +895,11 @@ export default function App() {
   );
 
   const handleExportJson = useCallback(() => {
-    const json = JSON.stringify(presetStore, null, 2);
+    const json = serializePresetBackup(
+      presetStore,
+      customGoldFees,
+      categoryGoldFees
+    );
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -884,18 +907,31 @@ export default function App() {
     a.download = `exileflip-presets-v${APP_VERSION}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notify('Exported presets to .json', 'success');
-  }, [presetStore, notify]);
+    notify('Exported presets & Gold fee overrides to .json', 'success');
+  }, [presetStore, customGoldFees, categoryGoldFees, notify]);
 
   const handleImportJson = useCallback(
     (rawText: string) => {
-      const imported = validateImportedPresetStore(rawText);
+      const imported = parseImportedPresetBackup(rawText);
       if (!imported) {
         notify('Invalid presets JSON file', 'warning');
         return;
       }
-      setPresetStore(imported);
-      notify(`Imported ${imported.presets.length} presets`, 'success');
+      setPresetStore(imported.store);
+      if (imported.customGoldFees) {
+        setCustomGoldFees(imported.customGoldFees);
+      }
+      if (imported.categoryGoldFees) {
+        setCategoryGoldFees(imported.categoryGoldFees);
+      }
+      const goldSuffix =
+        imported.customGoldFees || imported.categoryGoldFees
+          ? ' & Gold fee overrides'
+          : '';
+      notify(
+        `Imported ${imported.store.presets.length} presets${goldSuffix}`,
+        'success'
+      );
     },
     [notify]
   );
@@ -915,9 +951,25 @@ export default function App() {
     []
   );
 
+  const handleUpdateCategoryGoldFee = useCallback(
+    (category: ItemCategory, fee: number | null) => {
+      setCategoryGoldFees((prev) => {
+        const copy = { ...prev };
+        if (fee === null) {
+          delete copy[category];
+        } else {
+          copy[category] = fee;
+        }
+        return copy;
+      });
+    },
+    []
+  );
+
   const handleResetAllGoldFees = useCallback(() => {
     setCustomGoldFees({});
-    notify('Reset all Gold fees to default values', 'info');
+    setCategoryGoldFees({});
+    notify('Reset all Ange Gold fees to poe2db defaults', 'info');
   }, [notify]);
 
   const handleRecheckBridge = useCallback(async () => {
@@ -1108,9 +1160,9 @@ export default function App() {
         <footer className="mt-auto border-t border-[#1f2430] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#647084]">
           <span>
             {snapshot.source === 'live-poeninja'
-              ? 'Live Alva Snapshot (poe.ninja)'
+              ? 'Live Ange Snapshot (poe.ninja)'
               : snapshot.source === 'live-poe2scout'
-                ? 'Live Alva Snapshot (poe2scout)'
+                ? 'Live Ange Snapshot (poe2scout)'
                 : snapshot.isFallback
                   ? 'Mock Fallback Snapshot'
                   : 'Mock Market Snapshot'}{' '}
@@ -1165,7 +1217,7 @@ export default function App() {
         isRefreshingLeagues={isRefreshingLeagues}
         onSelectLeague={handleSelectLeague}
         onRefreshLeagues={handleRefreshLeagues}
-        isLiveAlvaOnlySnapshot={isLiveAlvaOnlySnapshot}
+        isLiveAngeOnlySnapshot={isLiveAngeOnlySnapshot}
         liveTradeEdgeCount={liveTradeEdges.length}
         liveTradeScannedAt={liveTradeScannedAt}
         divineRefPriceEx={divineRefPriceEx}
@@ -1213,7 +1265,10 @@ export default function App() {
         open={goldFeeModalOpen}
         items={effectiveSnapshot.items}
         customGoldFees={customGoldFees}
+        categoryGoldFees={categoryGoldFees}
+        goldFeesMeta={effectiveSnapshot.apiDiagnostics?.goldFeesMeta}
         onUpdateGoldFee={handleUpdateGoldFee}
+        onUpdateCategoryGoldFee={handleUpdateCategoryGoldFee}
         onResetAllGoldFees={handleResetAllGoldFees}
         onClose={() => setGoldFeeModalOpen(false)}
       />

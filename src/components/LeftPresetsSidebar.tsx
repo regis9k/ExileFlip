@@ -34,8 +34,8 @@ interface LeftPresetsSidebarProps {
 function summarizePreset(preset: SavedPreset): string {
   const { maxSteps, budgetEx, marketStrategy } = preset.filters;
   const strat =
-    marketStrategy === 'ALVA_ONLY'
-      ? 'Alva'
+    marketStrategy === 'ANGE_ONLY'
+      ? 'Ange'
       : marketStrategy === 'ANY'
         ? 'Any'
         : 'Hybrid';

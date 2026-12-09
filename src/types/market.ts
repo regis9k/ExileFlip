@@ -1,8 +1,10 @@
-export type MarketType = 'ALVA' | 'TRADE';
+export type MarketType = 'ANGE' | 'TRADE';
 
 export type ExecutionMode = 'INSTANT' | 'LIMIT';
 
-export type MarketStrategy = 'HYBRID_MAX_1_TRADE' | 'ALVA_ONLY' | 'ANY';
+export type MarketStrategy = 'HYBRID_MAX_1_TRADE' | 'ANGE_ONLY' | 'ANY';
+
+export type GoldFeeSource = 'poe2db' | 'fallback';
 
 export type SortField = 'profitPer1kGold' | 'netProfit' | 'realRoiPct' | 'totalGold' | 'bottleneckVolumeEx';
 
@@ -44,6 +46,8 @@ export interface Item {
   category: ItemCategory;
   isBaseCurrency: boolean;
   defaultGoldFeePerUnit: number;
+  goldFeePerUnit?: number;
+  goldFeeSource?: GoldFeeSource;
   refPriceEx: number;
   poeNinjaId?: string;
   detailsId?: string;
@@ -107,6 +111,15 @@ export interface UpstreamSamplePayloads {
   detailsProbe?: DetailsProbeSample;
 }
 
+export interface GoldFeesMeta {
+  source: 'poe2db-live' | 'fallback';
+  parsedCount: number;
+  matchedItemsCount: number;
+  totalItems: number;
+  fetchedAt: string;
+  error?: string;
+}
+
 export interface MarketDiagnostics {
   providerTried: string[];
   endpointResults: EndpointDiagnostic[];
@@ -123,6 +136,7 @@ export interface MarketDiagnostics {
   synthesizedEdges?: number;
   elapsedMs: number;
   samplePayloads?: UpstreamSamplePayloads;
+  goldFeesMeta?: GoldFeesMeta;
 }
 
 export interface TradeOfferSample {

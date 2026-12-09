@@ -144,6 +144,7 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
           synthesizedEdges: apiDiag.synthesizedEdges ?? 0,
         }
       : null,
+    goldFeesMeta: apiDiag?.goldFeesMeta ?? null,
     samplePayloads: apiDiag?.samplePayloads ?? null,
     endpointResults: apiDiag?.endpointResults ?? [],
   };
@@ -335,6 +336,44 @@ export const DevDiagnosticsPopover: React.FC<DevDiagnosticsPopoverProps> = ({
               </span>
             </div>
           </div>
+        </div>
+
+        {/* poe2db Gold Fees Status */}
+        <div
+          data-testid="diagnostics-gold-fees"
+          className="rounded border border-[#1f2430] bg-[#0d1016] px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium text-[#cbd5e1]">
+                poe2db Gold Fees
+              </span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
+                  apiDiag?.goldFeesMeta?.source === 'poe2db-live'
+                    ? 'border-[#1f5a38] bg-[#0f2419] text-[#4ade80]'
+                    : 'border-[#6e4e1c] bg-[#241c0e] text-[#e8b04b]'
+                }`}
+              >
+                {apiDiag?.goldFeesMeta?.source ?? 'fallback'}
+              </span>
+            </div>
+            <div className="text-[10px] num text-[#647084] mt-0.5 truncate">
+              {apiDiag?.goldFeesMeta
+                ? `${apiDiag.goldFeesMeta.matchedItemsCount}/${apiDiag.goldFeesMeta.totalItems} items matched · ${apiDiag.goldFeesMeta.parsedCount} poe2db rows`
+                : `Built-in verified poe2db fallback (${snapshot.items.length} items)`}
+            </div>
+            {apiDiag?.goldFeesMeta?.error && (
+              <div className="text-[10px] text-[#fbbf24] mt-0.5 truncate">
+                {apiDiag.goldFeesMeta.error}
+              </div>
+            )}
+          </div>
+          {apiDiag?.goldFeesMeta?.fetchedAt && (
+            <div className="text-right shrink-0 num text-[10px] text-[#647084]">
+              {formatTimestamp(apiDiag.goldFeesMeta.fetchedAt)}
+            </div>
+          )}
         </div>
 
         {/* IndexedDB Cache Status */}

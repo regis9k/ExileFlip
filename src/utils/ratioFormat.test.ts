@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   computeRateDeltaPct,
   formatAlvaMarketRatio,
+  formatAngeMarketRatio,
   formatUnitValue,
   needsUnitNormalization,
   normalizeToUnitRatio,
@@ -22,7 +23,7 @@ test('roundSmart rounds >=1000 to integer and <1000 to up to 2 decimal places', 
   assert.equal(roundSmart(Number.NaN), 1);
 });
 
-test('normalizeToUnitRatio normalizes smaller side to 1 matching Alva Market Ratio rules', () => {
+test('normalizeToUnitRatio normalizes smaller side to 1 matching Ange Market Ratio rules', () => {
   assert.deepEqual(normalizeToUnitRatio(80, 9), {
     unitGive: 8.89,
     unitGet: 1,
@@ -90,13 +91,15 @@ test('formatUnitValue strips trailing zeros cleanly', () => {
   assert.equal(formatUnitValue(0), '0');
 });
 
-test('formatAlvaMarketRatio displays Want : Have (Get : Give) normalized to 1', () => {
-  assert.equal(formatAlvaMarketRatio(8.89, 1), '1 : 8.89');
-  assert.equal(formatAlvaMarketRatio(1, 1000), '1000 : 1');
-  assert.equal(formatAlvaMarketRatio(80, 9), '1 : 8.89');
-  assert.equal(formatAlvaMarketRatio(3, 31), '10.33 : 1');
-  assert.equal(formatAlvaMarketRatio(1, 1), '1 : 1');
-  assert.equal(formatAlvaMarketRatio(0, 5), '— : —');
+test('formatAngeMarketRatio displays Want : Have (Get : Give) normalized to 1', () => {
+  assert.equal(formatAngeMarketRatio(8.89, 1), '1 : 8.89');
+  assert.equal(formatAngeMarketRatio(1, 1000), '1000 : 1');
+  assert.equal(formatAngeMarketRatio(80, 9), '1 : 8.89');
+  assert.equal(formatAngeMarketRatio(3, 31), '10.33 : 1');
+  assert.equal(formatAngeMarketRatio(1, 1), '1 : 1');
+  assert.equal(formatAngeMarketRatio(0, 5), '— : —');
+  // Backward-compat alias stays identical
+  assert.equal(formatAlvaMarketRatio(80, 9), formatAngeMarketRatio(80, 9));
 });
 
 test('parseDecimalInput accepts both dot and comma decimal separators and rejects junk', () => {

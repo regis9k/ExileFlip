@@ -1,5 +1,7 @@
 // Self-contained types & helpers (ZERO imports from ../src for isolated Vercel Node ESM serverless runtime)
-export type MarketType = 'ALVA' | 'TRADE';
+export type MarketType = 'ANGE' | 'TRADE';
+
+export type GoldFeeSource = 'poe2db' | 'fallback';
 
 export type ItemCategory =
   | 'currency'
@@ -19,6 +21,8 @@ export interface Item {
   category: ItemCategory;
   isBaseCurrency: boolean;
   defaultGoldFeePerUnit: number;
+  goldFeePerUnit?: number;
+  goldFeeSource?: GoldFeeSource;
   refPriceEx: number;
   poeNinjaId?: string;
   detailsId?: string;
@@ -78,6 +82,15 @@ export interface UpstreamSamplePayloads {
   detailsProbe?: DetailsProbeSample;
 }
 
+export interface GoldFeesMeta {
+  source: 'poe2db-live' | 'fallback';
+  parsedCount: number;
+  matchedItemsCount: number;
+  totalItems: number;
+  fetchedAt: string;
+  error?: string;
+}
+
 export interface MarketDiagnostics {
   providerTried: string[];
   endpointResults: EndpointDiagnostic[];
@@ -94,6 +107,7 @@ export interface MarketDiagnostics {
   synthesizedEdges?: number;
   elapsedMs: number;
   samplePayloads?: UpstreamSamplePayloads;
+  goldFeesMeta?: GoldFeesMeta;
 }
 
 export type RatioVariableSide = 'give' | 'get' | 'equal';
@@ -186,10 +200,13 @@ export interface MarketSnapshotResponse {
   diagnostics: MarketDiagnostics;
 }
 
-const USER_AGENT = 'ExileFlip/1.010 (PoE2 Arbitrage Radar)';
+const USER_AGENT = 'ExileFlip/1.012 (PoE2 Arbitrage Radar)';
 const REQUEST_TIMEOUT_MS = 8000;
 const DETAILS_TIMEOUT_MS = 4000;
 const PROBE_TIMEOUT_MS = 5000;
+const POE2DB_TIMEOUT_MS = 6000;
+const POE2DB_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const POE2DB_CURRENCY_EXCHANGE_URL = 'https://poe2db.tw/Currency_Exchange';
 const DETAILS_BATCH_SIZE = 15;
 const DETAILS_TARGET_LIMIT = 45;
 const MAX_SAMPLE_PAYLOAD_BYTES = 2500;
@@ -225,32 +242,62 @@ const BASE_CURRENCY_META: Record<
   string,
   { id: string; shortName: string; defaultGoldFeePerUnit: number }
 > = {
-  'exalted orb': { id: 'exalted', shortName: 'Ex', defaultGoldFeePerUnit: 25 },
+  'exalted orb': { id: 'exalted', shortName: 'Ex', defaultGoldFeePerUnit: 120 },
   'divine orb': { id: 'divine', shortName: 'Div', defaultGoldFeePerUnit: 800 },
-  'chaos orb': { id: 'chaos', shortName: 'Chaos', defaultGoldFeePerUnit: 60 },
-  'vaal orb': { id: 'vaal', shortName: 'Vaal', defaultGoldFeePerUnit: 35 },
-  'regal orb': { id: 'regal', shortName: 'Regal', defaultGoldFeePerUnit: 15 },
-  'orb of alchemy': { id: 'alchemy', shortName: 'Alch', defaultGoldFeePerUnit: 20 },
-  'orb of annulment': { id: 'annul', shortName: 'Annul', defaultGoldFeePerUnit: 180 },
-  'orb of chance': { id: 'chance', shortName: 'Chance', defaultGoldFeePerUnit: 75 },
-  'orb of transmutation': { id: 'transmute', shortName: 'Transm', defaultGoldFeePerUnit: 5 },
-  'orb of augmentation': { id: 'augment', shortName: 'Aug', defaultGoldFeePerUnit: 5 },
+  'chaos orb': { id: 'chaos', shortName: 'Chaos', defaultGoldFeePerUnit: 160 },
+  'vaal orb': { id: 'vaal', shortName: 'Vaal', defaultGoldFeePerUnit: 160 },
+  'regal orb': { id: 'regal', shortName: 'Regal', defaultGoldFeePerUnit: 120 },
+  'orb of alchemy': { id: 'alchemy', shortName: 'Alch', defaultGoldFeePerUnit: 200 },
+  'orb of annulment': { id: 'annul', shortName: 'Annul', defaultGoldFeePerUnit: 1000 },
+  'orb of chance': { id: 'chance', shortName: 'Chance', defaultGoldFeePerUnit: 160 },
+  'orb of transmutation': { id: 'transmute', shortName: 'Transm', defaultGoldFeePerUnit: 20 },
+  'orb of augmentation': { id: 'augment', shortName: 'Aug', defaultGoldFeePerUnit: 20 },
   'mirror of kalandra': { id: 'mirror', shortName: 'Mirror', defaultGoldFeePerUnit: 25000 },
 };
 
+// Verified PoE 2 Ange Currency Exchange per-unit Gold fees from poe2db.tw/Currency_Exchange
+export const FALLBACK_ITEM_GOLD_FEES: Record<string, number> = {
+  'orb of augmentation': 20,
+  'orb of transmutation': 20,
+  'regal shard': 12,
+  'transmutation shard': 2,
+  'chance shard': 15,
+  'exalted orb': 120,
+  'regal orb': 120,
+  'chaos orb': 160,
+  'vaal orb': 160,
+  'orb of alchemy': 200,
+  "lesser jeweller's orb": 200,
+  "greater jeweller's orb": 600,
+  "perfect jeweller's orb": 1000,
+  'greater exalted orb': 360,
+  'greater regal orb': 360,
+  'greater chaos orb': 500,
+  'divine orb': 800,
+  'orb of annulment': 1000,
+  'perfect exalted orb': 1000,
+  'perfect chaos orb': 1500,
+  "hinekora's lock": 6000,
+  'mirror of kalandra': 25000,
+  'breach splinter': 3,
+  'simulacrum splinter': 3,
+  simulacrum: 1000,
+  breachstone: 1500,
+};
+
 const CATEGORY_DEFAULT_GOLD: Record<ItemCategory, number> = {
-  currency: 40,
-  essences: 160,
-  omens: 800,
-  catalysts: 95,
-  distilled: 420,
-  fragments: 350,
-  runes: 220,
+  currency: 160,
+  essences: 250,
+  omens: 600,
+  catalysts: 120,
+  distilled: 250,
+  fragments: 500,
+  runes: 250,
 };
 
 /**
  * Converts a positive decimal exchange rate (output units per 1 input unit)
- * into Alva-style integer ratio `give : get` (where `get / give ≈ rate`).
+ * into Ange-style integer ratio `give : get` (where `get / give ≈ rate`).
  * Supports extreme PoE 2 ratios (e.g. 1 Div ≈ 365 Ex / 0.002737) without
  * clamping distortions and enforces a strict <= 2% max rounding error.
  * Returns `null` if input is invalid or cannot be represented within 2% accuracy.
@@ -485,24 +532,288 @@ export function inferCategory(
   return fallbackCategory;
 }
 
-function estimateGoldFee(
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&apos;|&#0*39;|&#x0*27;/gi, "'")
+    .replace(/&quot;|&#0*34;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Defensively parses `https://poe2db.tw/Currency_Exchange` HTML to extract
+ * `(lowercase itemName -> integer goldFee)` pairs across table rows or card blocks.
+ */
+export function parsePoe2dbGoldFeesHtml(html: string): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!html || typeof html !== 'string') return result;
+
+  const cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ');
+
+  const isPlausibleItemName = (name: string): boolean => {
+    if (name.length < 3 || name.length > 90) return false;
+    if (/^\d[\d,.\s]*$/.test(name)) return false;
+    const lower = name.toLowerCase();
+    if (
+      lower === 'gold' ||
+      lower === 'name' ||
+      lower === 'fee' ||
+      lower === 'cost' ||
+      lower === 'category' ||
+      lower === 'currency exchange'
+    ) {
+      return false;
+    }
+    return /[a-z]/i.test(name);
+  };
+
+  const parseFeeInt = (raw: string): number | null => {
+    const digits = raw.replace(/,/g, '').trim();
+    if (!/^\d{1,6}$/.test(digits)) return null;
+    const num = Number(digits);
+    if (!Number.isFinite(num) || num < 1 || num > 100_000) return null;
+    return num;
+  };
+
+  // Strategy A: Table rows `<tr>...</tr>` (primary poe2db DataTables layout)
+  const trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let trMatch: RegExpExecArray | null;
+  while ((trMatch = trRegex.exec(cleaned)) !== null) {
+    const rowHtml = trMatch[1];
+    if (!rowHtml || /<th\b/i.test(rowHtml)) continue;
+
+    // Extract item name from first non-empty anchor text or title/alt attribute
+    let itemName = '';
+    const anchorRegex = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+    let aMatch: RegExpExecArray | null;
+    while ((aMatch = anchorRegex.exec(rowHtml)) !== null) {
+      const innerText = decodeBasicHtmlEntities(
+        aMatch[1].replace(/<[^>]+>/g, ' ')
+      );
+      if (isPlausibleItemName(innerText)) {
+        itemName = innerText;
+        break;
+      }
+      const titleAttr = aMatch[0].match(/\b(?:title|alt)="([^"]+)"/i);
+      if (titleAttr?.[1]) {
+        const candidate = decodeBasicHtmlEntities(titleAttr[1]);
+        if (isPlausibleItemName(candidate)) {
+          itemName = candidate;
+          break;
+        }
+      }
+    }
+    if (!itemName) continue;
+
+    // Extract gold fee from cells in this row
+    const tdRegex = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+    const cells: string[] = [];
+    let tdMatch: RegExpExecArray | null;
+    while ((tdMatch = tdRegex.exec(rowHtml)) !== null) {
+      cells.push(tdMatch[1]);
+    }
+
+    let fee: number | null = null;
+    // Pass 1: cell explicitly referencing gold icon/label
+    for (const cell of cells) {
+      if (/gold/i.test(cell)) {
+        const text = decodeBasicHtmlEntities(cell.replace(/<[^>]+>/g, ' '));
+        const numMatch = text.match(/\b(\d{1,3}(?:,\d{3})+|\d{1,6})\b/);
+        if (numMatch?.[1]) {
+          fee = parseFeeInt(numMatch[1]);
+          if (fee !== null) break;
+        }
+      }
+    }
+    // Pass 2: clean standalone integer cell (common in 2-3 column tables: Item | Gold Fee)
+    if (fee === null) {
+      for (let i = cells.length - 1; i >= 0; i--) {
+        const text = decodeBasicHtmlEntities(cells[i].replace(/<[^>]+>/g, ' '));
+        const direct = parseFeeInt(text);
+        if (direct !== null) {
+          fee = direct;
+          break;
+        }
+      }
+    }
+
+    if (fee !== null) {
+      const key = itemName.toLowerCase();
+      if (result[key] === undefined) {
+        result[key] = fee;
+      }
+    }
+  }
+
+  // Strategy B: Fallback for card/grid markup if table rows yielded < 15 entries
+  if (Object.keys(result).length < 15) {
+    const cardRegex =
+      /<a\b[^>]*class="[^"]*item[^"]*"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,360}?(?:gold[^0-9]{0,40}|CurrencyGold[^0-9]{0,80})(\d{1,3}(?:,\d{3})+|\d{1,6})/gi;
+    let cMatch: RegExpExecArray | null;
+    while ((cMatch = cardRegex.exec(cleaned)) !== null) {
+      const name = decodeBasicHtmlEntities(cMatch[1].replace(/<[^>]+>/g, ' '));
+      const fee = parseFeeInt(cMatch[2]);
+      if (isPlausibleItemName(name) && fee !== null) {
+        const key = name.toLowerCase();
+        if (result[key] === undefined) {
+          result[key] = fee;
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+interface Poe2dbGoldFeeCacheEntry {
+  fees: Record<string, number>;
+  parsedCount: number;
+  fetchedAt: string;
+  expiresAt: number;
+}
+
+let poe2dbGoldFeeCache: Poe2dbGoldFeeCacheEntry | null = null;
+
+async function fetchPoe2dbGoldFees(): Promise<{
+  source: 'poe2db-live' | 'fallback';
+  fees: Record<string, number>;
+  parsedCount: number;
+  fetchedAt: string;
+  error?: string;
+}> {
+  const now = Date.now();
+  if (poe2dbGoldFeeCache && poe2dbGoldFeeCache.expiresAt > now) {
+    return {
+      source: 'poe2db-live',
+      fees: poe2dbGoldFeeCache.fees,
+      parsedCount: poe2dbGoldFeeCache.parsedCount,
+      fetchedAt: poe2dbGoldFeeCache.fetchedAt,
+    };
+  }
+
+  const fetchedAt = new Date().toISOString();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), POE2DB_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(POE2DB_CURRENCY_EXCHANGE_URL, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      return {
+        source: 'fallback',
+        fees: {},
+        parsedCount: 0,
+        fetchedAt,
+        error: `poe2db HTTP ${res.status}`,
+      };
+    }
+
+    const html = await res.text();
+    const parsed = parsePoe2dbGoldFeesHtml(html);
+    const parsedCount = Object.keys(parsed).length;
+
+    if (parsedCount === 0) {
+      return {
+        source: 'fallback',
+        fees: {},
+        parsedCount: 0,
+        fetchedAt,
+        error: 'poe2db returned 0 parsed gold fee entries',
+      };
+    }
+
+    poe2dbGoldFeeCache = {
+      fees: parsed,
+      parsedCount,
+      fetchedAt,
+      expiresAt: now + POE2DB_CACHE_TTL_MS,
+    };
+
+    return {
+      source: 'poe2db-live',
+      fees: parsed,
+      parsedCount,
+      fetchedAt,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      source: 'fallback',
+      fees: {},
+      parsedCount: 0,
+      fetchedAt,
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'poe2db timeout (6s)'
+          : err instanceof Error
+            ? err.message
+            : 'poe2db fetch failed',
+    };
+  }
+}
+
+export function resolvePatternGoldFee(name: string): number | null {
+  const lower = name.trim().toLowerCase();
+  if (!lower) return null;
+
+  if (lower.includes('regal shard')) return 12;
+  if (lower.includes('splinter') || lower.includes('shard')) return 3;
+
+  if (lower.startsWith('perfect essence')) return 1000;
+  if (lower.startsWith('greater essence')) return 500;
+  if (lower.startsWith('lesser essence')) return 100;
+  if (lower.startsWith('essence of')) return 250;
+
+  if (lower.startsWith('greater ') && lower.endsWith(' rune')) return 750;
+  if (lower.startsWith('lesser ') && lower.endsWith(' rune')) return 100;
+
+  return null;
+}
+
+export function resolveItemGoldFee(
   name: string,
   category: ItemCategory,
-  refPriceEx: number
-): number {
+  livePoe2dbFees?: Record<string, number> | null
+): { goldFeePerUnit: number; goldFeeSource: GoldFeeSource } {
   const lower = name.trim().toLowerCase();
-  if (BASE_CURRENCY_META[lower]) {
-    return BASE_CURRENCY_META[lower].defaultGoldFeePerUnit;
+
+  if (livePoe2dbFees && livePoe2dbFees[lower] !== undefined) {
+    const liveFee = livePoe2dbFees[lower];
+    if (Number.isFinite(liveFee) && liveFee >= 0) {
+      return { goldFeePerUnit: Math.round(liveFee), goldFeeSource: 'poe2db' };
+    }
   }
-  const base = CATEGORY_DEFAULT_GOLD[category] ?? 100;
-  if (!Number.isFinite(refPriceEx) || refPriceEx <= 0) return base;
-  return Math.max(
-    10,
-    Math.min(
-      25000,
-      Math.round(base * Math.max(0.5, Math.min(6, Math.sqrt(refPriceEx / 10))))
-    )
-  );
+
+  if (FALLBACK_ITEM_GOLD_FEES[lower] !== undefined) {
+    return {
+      goldFeePerUnit: FALLBACK_ITEM_GOLD_FEES[lower],
+      goldFeeSource: 'fallback',
+    };
+  }
+
+  const patternFee = resolvePatternGoldFee(name);
+  if (patternFee !== null) {
+    return { goldFeePerUnit: patternFee, goldFeeSource: 'fallback' };
+  }
+
+  return {
+    goldFeePerUnit: CATEGORY_DEFAULT_GOLD[category] ?? 160,
+    goldFeeSource: 'fallback',
+  };
 }
 
 /**
@@ -1344,7 +1655,8 @@ export function parsePoeTrade2Leagues(payload: unknown): {
 export function buildLiveGraph(
   records: ParsedUpstreamRecord[],
   fetchedAt: string,
-  realPairs: ParsedRealPair[] = []
+  realPairs: ParsedRealPair[] = [],
+  livePoe2dbFees?: Record<string, number> | null
 ): {
   items: Item[];
   edges: MarketEdge[];
@@ -1352,6 +1664,7 @@ export function buildLiveGraph(
   dualSideEdges: number;
   overviewFallbackEdges: number;
   synthesizedEdges: number;
+  goldFeesMatchedCount: number;
 } {
   const merged = mergeUpstreamRecords(records);
 
@@ -1370,20 +1683,27 @@ export function buildLiveGraph(
   }
 
   const items: Item[] = [];
+  let goldFeesMatchedCount = 0;
   for (const rec of merged.values()) {
     const lower = rec.name.toLowerCase();
     const isBaseCurrency = Boolean(BASE_CURRENCY_META[lower]);
+    const resolvedGold = resolveItemGoldFee(
+      rec.name,
+      rec.category,
+      livePoe2dbFees
+    );
+    if (resolvedGold.goldFeeSource === 'poe2db') {
+      goldFeesMatchedCount += 1;
+    }
     items.push({
       id: rec.id,
       name: rec.name,
       shortName: makeShortName(rec.name),
       category: rec.category,
       isBaseCurrency,
-      defaultGoldFeePerUnit: estimateGoldFee(
-        rec.name,
-        rec.category,
-        rec.refPriceEx
-      ),
+      defaultGoldFeePerUnit: resolvedGold.goldFeePerUnit,
+      goldFeePerUnit: resolvedGold.goldFeePerUnit,
+      goldFeeSource: resolvedGold.goldFeeSource,
       refPriceEx: Number(rec.refPriceEx.toFixed(4)),
       ...(rec.poeNinjaId ? { poeNinjaId: rec.poeNinjaId } : {}),
       ...(rec.detailsId ? { detailsId: rec.detailsId } : {}),
@@ -1429,10 +1749,10 @@ export function buildLiveGraph(
     coveredEdgeKeys.add(key);
 
     edges.push({
-      id: `${tag}_${edgeSeq++}_${from}_${to}_alva`,
+      id: `${tag}_${edgeSeq++}_${from}_${to}_ange`,
       from,
       to,
-      market: 'ALVA',
+      market: 'ANGE',
       instantGive: norm.unitGive,
       instantGet: norm.unitGet,
       limitGive: null,
@@ -1443,7 +1763,7 @@ export function buildLiveGraph(
     return true;
   };
 
-  const pushAlvaEdge = (
+  const pushAngeEdge = (
     from: string,
     to: string,
     rate: number,
@@ -1482,14 +1802,14 @@ export function buildLiveGraph(
     if (!merged.has(pair.fromId) || !merged.has(pair.toId)) continue;
 
     if (pair.isDualSide && pair.reverseRate && pair.reverseRate > 0) {
-      const fwd = pushAlvaEdge(
+      const fwd = pushAngeEdge(
         pair.fromId,
         pair.toId,
         pair.rate,
         pair.hourlyVolumeEx,
         'pair'
       );
-      const rev = pushAlvaEdge(
+      const rev = pushAngeEdge(
         pair.toId,
         pair.fromId,
         pair.reverseRate,
@@ -1505,7 +1825,7 @@ export function buildLiveGraph(
         dualSideEdges++;
       }
     } else {
-      const fwd = pushAlvaEdge(
+      const fwd = pushAngeEdge(
         pair.fromId,
         pair.toId,
         pair.rate,
@@ -1545,7 +1865,7 @@ export function buildLiveGraph(
       rec.buyFromExRate > 0 &&
       rec.sellToExRate > 0
     ) {
-      const buyRes = pushAlvaEdge(
+      const buyRes = pushAngeEdge(
         'exalted',
         rec.id,
         rec.buyFromExRate,
@@ -1556,7 +1876,7 @@ export function buildLiveGraph(
         overviewFallbackEdges++;
         dualSideEdges++;
       }
-      const sellRes = pushAlvaEdge(
+      const sellRes = pushAngeEdge(
         rec.id,
         'exalted',
         rec.sellToExRate,
@@ -1570,10 +1890,10 @@ export function buildLiveGraph(
     } else {
       const buyRate = (1 / rec.refPriceEx) * (1 - DEFAULT_SPREAD);
       const sellRate = rec.refPriceEx * (1 - DEFAULT_SPREAD);
-      if (pushAlvaEdge('exalted', rec.id, buyRate, rec.hourlyVolumeEx, 'live').added) {
+      if (pushAngeEdge('exalted', rec.id, buyRate, rec.hourlyVolumeEx, 'live').added) {
         overviewFallbackEdges++;
       }
-      if (pushAlvaEdge(rec.id, 'exalted', sellRate, rec.hourlyVolumeEx, 'live').added) {
+      if (pushAngeEdge(rec.id, 'exalted', sellRate, rec.hourlyVolumeEx, 'live').added) {
         overviewFallbackEdges++;
       }
     }
@@ -1588,11 +1908,11 @@ export function buildLiveGraph(
       rec.sellToDivRate > 0
     ) {
       const volDiv = Math.min(rec.hourlyVolumeEx, divineRec.hourlyVolumeEx);
-      if (pushAlvaEdge('divine', rec.id, rec.buyFromDivRate, volDiv, 'live').added) {
+      if (pushAngeEdge('divine', rec.id, rec.buyFromDivRate, volDiv, 'live').added) {
         overviewFallbackEdges++;
         dualSideEdges++;
       }
-      if (pushAlvaEdge(rec.id, 'divine', rec.sellToDivRate, volDiv, 'live').added) {
+      if (pushAngeEdge(rec.id, 'divine', rec.sellToDivRate, volDiv, 'live').added) {
         overviewFallbackEdges++;
         dualSideEdges++;
       }
@@ -1606,6 +1926,7 @@ export function buildLiveGraph(
     dualSideEdges,
     overviewFallbackEdges,
     synthesizedEdges,
+    goldFeesMatchedCount,
   };
 }
 
@@ -2153,7 +2474,7 @@ export default async function handler(
     return;
   }
 
-  // Fetch real independent ALVA pairs via detailsId for top 45 liquid items
+  // Fetch real independent ANGE pairs via detailsId + live poe2db per-item Gold fees in parallel
   let realPairs: ParsedRealPair[] = [];
   let detailsFetchedCount = 0;
   let detailsSucceededCount = 0;
@@ -2161,20 +2482,26 @@ export default async function handler(
   let outlierPairsSkipped = 0;
   let detailsProbe: DetailsProbeSample | undefined;
 
-  try {
-    const detailsResult = await fetchDetailsPairsForTopItems(
-      league,
-      records,
-      exPerPrimary
-    );
-    realPairs = detailsResult.realPairs;
-    detailsFetchedCount = detailsResult.detailsFetchedCount;
-    detailsSucceededCount = detailsResult.detailsSucceededCount;
-    stalePairsSkipped = detailsResult.stalePairsSkipped;
-    outlierPairsSkipped = detailsResult.outlierPairsSkipped;
-    detailsProbe = detailsResult.detailsProbe;
-  } catch {
-    // Graceful fallback to overview edges if details batches error unexpectedly
+  const [detailsOutcome, poe2dbOutcome] = await Promise.all([
+    fetchDetailsPairsForTopItems(league, records, exPerPrimary).catch(
+      () => null
+    ),
+    fetchPoe2dbGoldFees().catch(() => ({
+      source: 'fallback' as const,
+      fees: {} as Record<string, number>,
+      parsedCount: 0,
+      fetchedAt,
+      error: 'poe2db fetch failed',
+    })),
+  ]);
+
+  if (detailsOutcome) {
+    realPairs = detailsOutcome.realPairs;
+    detailsFetchedCount = detailsOutcome.detailsFetchedCount;
+    detailsSucceededCount = detailsOutcome.detailsSucceededCount;
+    stalePairsSkipped = detailsOutcome.stalePairsSkipped;
+    outlierPairsSkipped = detailsOutcome.outlierPairsSkipped;
+    detailsProbe = detailsOutcome.detailsProbe;
   }
 
   const samplePayloads = capSamplePayloads({
@@ -2189,7 +2516,17 @@ export default async function handler(
     dualSideEdges,
     overviewFallbackEdges,
     synthesizedEdges,
-  } = buildLiveGraph(records, fetchedAt, realPairs);
+    goldFeesMatchedCount,
+  } = buildLiveGraph(records, fetchedAt, realPairs, poe2dbOutcome.fees);
+
+  const goldFeesMeta: GoldFeesMeta = {
+    source: poe2dbOutcome.source,
+    parsedCount: poe2dbOutcome.parsedCount,
+    matchedItemsCount: goldFeesMatchedCount,
+    totalItems: items.length,
+    fetchedAt: poe2dbOutcome.fetchedAt,
+    ...(poe2dbOutcome.error ? { error: poe2dbOutcome.error } : {}),
+  };
 
   const responseBody: MarketSnapshotResponse = {
     source: 'live-poeninja',
@@ -2213,6 +2550,7 @@ export default async function handler(
       synthesizedEdges,
       elapsedMs: Date.now() - startedAt,
       samplePayloads,
+      goldFeesMeta,
     },
   };
 

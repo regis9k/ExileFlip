@@ -39,12 +39,12 @@ test('exact integer simulation preserves start leftover and excludes intermediat
   const snapshot = createMockSnapshot();
   const graph = buildGraphIndex(snapshot);
 
-  // Exalted -> [TRADE] Breachstone (36:1) -> [ALVA] Exalted (1:41)
+  // Exalted -> [TRADE] Breachstone (36:1) -> [ANGE] Exalted (1:41)
   const e1 = snapshot.edges.find(
     (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
   )!;
   const e2 = snapshot.edges.find(
-    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ANGE'
   )!;
 
   const sim = simulateLoop({
@@ -61,7 +61,7 @@ test('exact integer simulation preserves start leftover and excludes intermediat
   assert.equal(sim.steps[1].received, 328);
   assert.equal(sim.finalBaseUnits, 340); // 328 + 12 kept in stash
   assert.equal(sim.netProfit, 40); // 340 - 300
-  assert.equal(sim.totalGold, 328 * 25); // 8200g (step 1 is TRADE = 0g)
+  assert.equal(sim.totalGold, 328 * 120); // 39,360g (Exalted = 120g/u on Ange; step 1 is TRADE = 0g)
   assert.equal(sim.liquidityWarning, false);
 });
 
@@ -69,15 +69,15 @@ test('integer flooring eliminates high-value loop at small budget (100 Ex) but s
   const snapshot = createMockSnapshot();
   const graph = buildGraphIndex(snapshot);
 
-  // Ex -> [TRADE] Simulacrum (68:1) -> [ALVA] Divine (2:1) -> [ALVA] Ex (1:148)
+  // Ex -> [TRADE] Simulacrum (68:1) -> [ANGE] Divine (2:1) -> [ANGE] Ex (1:148)
   const e1 = snapshot.edges.find(
     (e) => e.from === 'exalted' && e.to === 'frag_simu' && e.market === 'TRADE'
   )!;
   const e2 = snapshot.edges.find(
-    (e) => e.from === 'frag_simu' && e.to === 'divine' && e.market === 'ALVA'
+    (e) => e.from === 'frag_simu' && e.to === 'divine' && e.market === 'ANGE'
   )!;
   const e3 = snapshot.edges.find(
-    (e) => e.from === 'divine' && e.to === 'exalted' && e.market === 'ALVA'
+    (e) => e.from === 'divine' && e.to === 'exalted' && e.market === 'ANGE'
   )!;
 
   const sim100 = simulateLoop({
@@ -100,7 +100,7 @@ test('integer flooring eliminates high-value loop at small budget (100 Ex) but s
   assert.equal(sim300.netProfit, 24);
 });
 
-test('default scan returns hybrid and pure ALVA loops, respects strategy, 4-step toggle, and phantom traps', () => {
+test('default scan returns hybrid and pure ANGE loops, respects strategy, 4-step toggle, and phantom traps', () => {
   const snapshot = createMockSnapshot();
   const graph = buildGraphIndex(snapshot);
 
@@ -110,13 +110,13 @@ test('default scan returns hybrid and pure ALVA loops, respects strategy, 4-step
   assert.ok(defaultRes.loops.every((l) => l.bottleneckVolumeEx >= 100));
   assert.ok(defaultRes.diagnostics.calcTimeMs < 50);
 
-  // Alva Only has zero TRADE steps
-  const alvaRes = scanArbitrageLoops(graph, {
+  // Ange Only has zero TRADE steps
+  const angeRes = scanArbitrageLoops(graph, {
     ...DEFAULT_FILTERS,
-    marketStrategy: 'ALVA_ONLY',
+    marketStrategy: 'ANGE_ONLY',
   });
-  assert.ok(alvaRes.loops.length >= 2);
-  assert.ok(alvaRes.loops.every((l) => l.tradeStepCount === 0));
+  assert.ok(angeRes.loops.length >= 2);
+  assert.ok(angeRes.loops.every((l) => l.tradeStepCount === 0));
 
   // Max Steps 4 reveals 4-step loops
   const fourStepRes = scanArbitrageLoops(graph, {
@@ -183,7 +183,7 @@ test('pruneMatchingOverrides removes overrides matching original snapshot/defaul
     (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
   )!;
   const e2 = snapshot.edges.find(
-    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ANGE'
   )!;
 
   // All matching values -> returns undefined
@@ -239,21 +239,21 @@ test('pruneMatchingOverrides removes overrides matching original snapshot/defaul
   assert.equal(withCustomGold, undefined);
 });
 
-test('per-step ALVA <-> TRADE market override updates gold to 0g and pruneMatchingOverrides clears when switched back', () => {
+test('per-step ANGE <-> TRADE market override updates gold to 0g and pruneMatchingOverrides clears when switched back', () => {
   const snapshot = createMockSnapshot();
   const graph = buildGraphIndex(snapshot);
 
-  // Pick a pure ALVA loop (both steps ALVA)
-  const alvaScan = scanArbitrageLoops(graph, {
+  // Pick a pure ANGE loop (both steps ANGE)
+  const angeScan = scanArbitrageLoops(graph, {
     ...DEFAULT_FILTERS,
-    marketStrategy: 'ALVA_ONLY',
+    marketStrategy: 'ANGE_ONLY',
   });
-  assert.ok(alvaScan.loops.length > 0);
-  const baseLoop = alvaScan.loops[0];
+  assert.ok(angeScan.loops.length > 0);
+  const baseLoop = angeScan.loops[0];
   assert.equal(baseLoop.tradeStepCount, 0);
   assert.ok(baseLoop.totalGold > 0);
 
-  // Switch Step 0 from ALVA -> TRADE
+  // Switch Step 0 from ANGE -> TRADE
   const switched = simulateLoop({
     edges: baseLoop.edges,
     itemMap: graph.itemMap,
@@ -272,7 +272,7 @@ test('per-step ALVA <-> TRADE market override updates gold to 0g and pruneMatchi
   assert.equal(switched.tradeStepCount, 1);
   assert.ok(switched.totalGold < baseLoop.totalGold);
 
-  // Switch all ALVA steps to TRADE -> totalGold becomes 0
+  // Switch all ANGE steps to TRADE -> totalGold becomes 0
   const allTradeSteps: Record<number, { market: 'TRADE' }> = {};
   baseLoop.edges.forEach((_, idx) => {
     allTradeSteps[idx] = { market: 'TRADE' };
@@ -286,9 +286,9 @@ test('per-step ALVA <-> TRADE market override updates gold to 0g and pruneMatchi
   assert.equal(allTrade.totalGold, 0);
   assert.equal(allTrade.profitPer1kGold, null);
 
-  // Switching back to original market ('ALVA') prunes override completely
+  // Switching back to original market ('ANGE') prunes override completely
   const prunedBack = pruneMatchingOverrides(
-    { steps: { 0: { market: 'ALVA' } } },
+    { steps: { 0: { market: 'ANGE' } } },
     baseLoop.edges,
     graph.itemMap,
     baseLoop.budgetUnits
@@ -322,7 +322,7 @@ test('empty-state diagnostics report blocked Divine budget, hiddenByMinLiqCount,
   // 2. Very strict Max Gold hides loops and reports hiddenByMaxGoldCount > 0
   const maxGoldBlocked = scanArbitrageLoops(graph, {
     ...DEFAULT_FILTERS,
-    marketStrategy: 'ALVA_ONLY',
+    marketStrategy: 'ANGE_ONLY',
     maxGold: 10,
   });
   assert.equal(maxGoldBlocked.loops.length, 0);
@@ -346,7 +346,7 @@ test('configurable liqWarnPct computes safeBudgetCapEx, budgetVolSharePct, bottl
     (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
   )!;
   const baseE2 = snapshot.edges.find(
-    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ANGE'
   )!;
 
   const e1 = { ...baseE1, hourlyVolumeEx: 4000 };
@@ -412,7 +412,7 @@ test('decimal unit-1 ratios compute exact integer spent/received/leftover, keep 
     (e) => e.from === 'exalted' && e.to === 'frag_breach' && e.market === 'TRADE'
   )!;
   const baseE2 = snapshot.edges.find(
-    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ALVA'
+    (e) => e.from === 'frag_breach' && e.to === 'exalted' && e.market === 'ANGE'
   )!;
 
   const decimalE1 = { ...baseE1, instantGive: 8.89, instantGet: 1 };
@@ -448,3 +448,59 @@ test('decimal unit-1 ratios compute exact integer spent/received/leftover, keep 
   );
   assert.deepEqual(nonUnitManual, { steps: { 0: { give: 80, get: 9 } } });
 });
+
+test('4-level Ange Gold fee priority: step override > user item override > poe2db/verified item fee > user category fallback (TRADE = 0g)', () => {
+  const snapshot = createMockSnapshot();
+  const graph = buildGraphIndex(snapshot);
+
+  // Pick a pure ANGE loop involving an item without item-specific fee (Omen of Whittling, category = omens, fallback 600g)
+  // and Exalted Orb (verified item-specific 120g)
+  const e1 = snapshot.edges.find(
+    (e) => e.from === 'exalted' && e.to === 'omen_whittling' && e.market === 'ANGE'
+  )!;
+  const e2 = snapshot.edges.find(
+    (e) => e.from === 'omen_whittling' && e.to === 'exalted' && e.market === 'ANGE'
+  )!;
+  assert.ok(e1 && e2);
+
+  // Level 4: Category fallback override applies to Omen (no item-specific fee), NOT Exalted (has verified 120g)
+  const simCat = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+    categoryGoldFees: { omens: 999, currency: 555 },
+  });
+  assert.equal(simCat.steps[0].effectiveGoldFeePerUnit, 999);
+  assert.equal(simCat.steps[1].effectiveGoldFeePerUnit, 120);
+
+  // Level 2: User per-item override beats BOTH poe2db/verified fee and category fallback
+  const simUserItem = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+    customGoldFees: { omen_whittling: 777, exalted: 222 },
+    categoryGoldFees: { omens: 999, currency: 555 },
+  });
+  assert.equal(simUserItem.steps[0].effectiveGoldFeePerUnit, 777);
+  assert.equal(simUserItem.steps[1].effectiveGoldFeePerUnit, 222);
+
+  // Level 1: Manual step override in Chain Calculator beats everything
+  const simStepOverride = simulateLoop({
+    edges: [e1, e2],
+    itemMap: graph.itemMap,
+    budgetUnits: 300,
+    customGoldFees: { omen_whittling: 777, exalted: 222 },
+    categoryGoldFees: { omens: 999, currency: 555 },
+    overrides: {
+      steps: {
+        0: { goldFeePerUnit: 333 },
+        1: { market: 'TRADE', goldFeePerUnit: 444 },
+      },
+    },
+  });
+  assert.equal(simStepOverride.steps[0].effectiveGoldFeePerUnit, 333);
+  // TRADE step ALWAYS costs 0 Gold regardless of overrides
+  assert.equal(simStepOverride.steps[1].effectiveGoldFeePerUnit, 0);
+  assert.equal(simStepOverride.steps[1].stepGold, 0);
+});
+

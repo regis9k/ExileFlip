@@ -1,4 +1,8 @@
 import {
+  normalizeMarketStrategy,
+  normalizeMarketType,
+} from '../data/goldFees';
+import {
   ALL_CATEGORIES,
   type DataSourceMode,
   type ItemCategory,
@@ -10,6 +14,7 @@ import {
 const STORAGE_KEYS = {
   PRESETS: 'exileflip_presets_v1',
   GOLD_FEES: 'exileflip_gold_fees_v1',
+  CATEGORY_GOLD_FEES: 'exileflip_category_gold_fees_v1',
   PREFS: 'exileflip_ui_prefs_v1',
   PINNED_LOOPS: 'exileflip_pinned_loops_v1',
   LOOP_OVERRIDES: 'exileflip_loop_overrides_v1',
@@ -76,13 +81,13 @@ export function createDefaultPresetStore(): PresetStore {
       },
       {
         id: 'preset_alva_pure',
-        name: 'Alva Only Zero-Trade',
+        name: 'Ange Only Zero-Trade',
         folderId: 'folder_starter',
-        note: 'Pure instant Currency Exchange loops with zero whispering or bulk trade steps.',
+        note: 'Pure instant Currency Exchange (Ange) loops with zero whispering or bulk trade steps.',
         createdAt: '2026-12-07T12:05:00.000Z',
         filters: {
           ...base,
-          marketStrategy: 'ALVA_ONLY',
+          marketStrategy: 'ANGE_ONLY',
           sortField: 'profitPer1kGold',
         },
       },
@@ -123,10 +128,8 @@ export function sanitizeFilters(input: unknown): RadarFilters {
       : defaults.maxSteps;
 
   const marketStrategy =
-    raw.marketStrategy === 'HYBRID_MAX_1_TRADE' ||
-    raw.marketStrategy === 'ALVA_ONLY' ||
-    raw.marketStrategy === 'ANY'
-      ? raw.marketStrategy
+    raw.marketStrategy !== undefined
+      ? normalizeMarketStrategy(raw.marketStrategy)
       : defaults.marketStrategy;
 
   const sortField =
@@ -236,14 +239,27 @@ export function loadPresetStore(): PresetStore {
 
     const presets = parsed.presets
       .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        folderId: folderIds.has(p.folderId) ? p.folderId : fallbackFolderId,
-        note: typeof p.note === 'string' ? p.note : undefined,
-        createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
-        filters: sanitizeFilters(p.filters),
-      }));
+      .map((p) => {
+        // Migrate the built-in starter preset label seamlessly without touching user-created presets
+        const migratedName =
+          p.id === 'preset_alva_pure' && p.name === 'Alva Only Zero-Trade'
+            ? 'Ange Only Zero-Trade'
+            : p.name;
+        const migratedNote =
+          typeof p.note === 'string'
+            ? p.id === 'preset_alva_pure'
+              ? p.note.replace(/\bAlva\b/g, 'Ange')
+              : p.note
+            : undefined;
+        return {
+          id: p.id,
+          name: migratedName,
+          folderId: folderIds.has(p.folderId) ? p.folderId : fallbackFolderId,
+          note: migratedNote,
+          createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+          filters: sanitizeFilters(p.filters),
+        };
+      });
 
     return { folders, presets };
   } catch {
@@ -274,6 +290,40 @@ export function loadCustomGoldFees(): Record<string, number> {
 
 export function saveCustomGoldFees(fees: Record<string, number>): void {
   safeLocalStorageSet(STORAGE_KEYS.GOLD_FEES, JSON.stringify(fees));
+}
+
+export function sanitizeCategoryGoldFees(
+  input: unknown
+): Partial<Record<ItemCategory, number>> {
+  if (!input || typeof input !== 'object') return {};
+  const raw = input as Record<string, unknown>;
+  const clean: Partial<Record<ItemCategory, number>> = {};
+  for (const cat of ALL_CATEGORIES) {
+    const val = raw[cat];
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+      clean[cat] = Math.round(val);
+    }
+  }
+  return clean;
+}
+
+export function loadCategoryGoldFees(): Partial<Record<ItemCategory, number>> {
+  const raw = safeLocalStorageGet(STORAGE_KEYS.CATEGORY_GOLD_FEES);
+  if (!raw) return {};
+  try {
+    return sanitizeCategoryGoldFees(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function saveCategoryGoldFees(
+  fees: Partial<Record<ItemCategory, number>>
+): void {
+  safeLocalStorageSet(
+    STORAGE_KEYS.CATEGORY_GOLD_FEES,
+    JSON.stringify(sanitizeCategoryGoldFees(fees))
+  );
 }
 
 export function loadUiPrefs(): UiPreferences {
@@ -315,7 +365,32 @@ export function loadLoopOverrides(): Record<string, LoopOverrides> {
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
-    return parsed as Record<string, LoopOverrides>;
+    const out: Record<string, LoopOverrides> = {};
+    for (const [loopKey, rawOv] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!rawOv || typeof rawOv !== 'object') continue;
+      const ov = rawOv as LoopOverrides;
+      const normalizedSteps: LoopOverrides['steps'] = {};
+      if (ov.steps && typeof ov.steps === 'object') {
+        for (const [idxStr, stepOv] of Object.entries(ov.steps)) {
+          if (!stepOv || typeof stepOv !== 'object') continue;
+          const idx = Number(idxStr);
+          if (!Number.isFinite(idx)) continue;
+          normalizedSteps[idx] = {
+            ...stepOv,
+            ...(stepOv.market !== undefined
+              ? { market: normalizeMarketType(stepOv.market) }
+              : {}),
+          };
+        }
+      }
+      out[loopKey] = {
+        ...(ov.customBudgetUnits !== undefined
+          ? { customBudgetUnits: ov.customBudgetUnits }
+          : {}),
+        steps: normalizedSteps,
+      };
+    }
+    return out;
   } catch {
     return {};
   }
@@ -464,9 +539,40 @@ export function decodeFiltersFromHash(hash: string): RadarFilters | null {
   }
 }
 
-export function validateImportedPresetStore(rawJson: string): PresetStore | null {
+export interface ImportedBackupPayload {
+  store: PresetStore;
+  customGoldFees?: Record<string, number>;
+  categoryGoldFees?: Partial<Record<ItemCategory, number>>;
+}
+
+export function serializePresetBackup(
+  store: PresetStore,
+  customGoldFees?: Record<string, number>,
+  categoryGoldFees?: Partial<Record<ItemCategory, number>>
+): string {
+  return JSON.stringify(
+    {
+      ...store,
+      ...(customGoldFees && Object.keys(customGoldFees).length > 0
+        ? { customGoldFees }
+        : {}),
+      ...(categoryGoldFees && Object.keys(categoryGoldFees).length > 0
+        ? { categoryGoldFees: sanitizeCategoryGoldFees(categoryGoldFees) }
+        : {}),
+    },
+    null,
+    2
+  );
+}
+
+export function parseImportedPresetBackup(
+  rawJson: string
+): ImportedBackupPayload | null {
   try {
-    const parsed = JSON.parse(rawJson) as Partial<PresetStore>;
+    const parsed = JSON.parse(rawJson) as Partial<PresetStore> & {
+      customGoldFees?: Record<string, unknown>;
+      categoryGoldFees?: Record<string, unknown>;
+    };
     if (!parsed || !Array.isArray(parsed.folders) || !Array.isArray(parsed.presets)) {
       return null;
     }
@@ -480,16 +586,54 @@ export function validateImportedPresetStore(rawJson: string): PresetStore | null
     const fallbackId = folders[0].id;
     const presets = parsed.presets
       .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        folderId: folderIds.has(p.folderId) ? p.folderId : fallbackId,
-        note: typeof p.note === 'string' ? p.note : undefined,
-        createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
-        filters: sanitizeFilters(p.filters),
-      }));
-    return { folders, presets };
+      .map((p) => {
+        const migratedName =
+          p.id === 'preset_alva_pure' && p.name === 'Alva Only Zero-Trade'
+            ? 'Ange Only Zero-Trade'
+            : p.name;
+        const migratedNote =
+          typeof p.note === 'string'
+            ? p.id === 'preset_alva_pure'
+              ? p.note.replace(/\bAlva\b/g, 'Ange')
+              : p.note
+            : undefined;
+        return {
+          id: p.id,
+          name: migratedName,
+          folderId: folderIds.has(p.folderId) ? p.folderId : fallbackId,
+          note: migratedNote,
+          createdAt: typeof p.createdAt === 'string' ? p.createdAt : new Date().toISOString(),
+          filters: sanitizeFilters(p.filters),
+        };
+      });
+
+    let customGoldFees: Record<string, number> | undefined;
+    if (parsed.customGoldFees && typeof parsed.customGoldFees === 'object') {
+      const clean: Record<string, number> = {};
+      for (const [k, v] of Object.entries(parsed.customGoldFees)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          clean[k] = Math.round(v);
+        }
+      }
+      customGoldFees = clean;
+    }
+
+    const categoryGoldFees =
+      parsed.categoryGoldFees && typeof parsed.categoryGoldFees === 'object'
+        ? sanitizeCategoryGoldFees(parsed.categoryGoldFees)
+        : undefined;
+
+    return {
+      store: { folders, presets },
+      ...(customGoldFees !== undefined ? { customGoldFees } : {}),
+      ...(categoryGoldFees !== undefined ? { categoryGoldFees } : {}),
+    };
   } catch {
     return null;
   }
+}
+
+export function validateImportedPresetStore(rawJson: string): PresetStore | null {
+  const bundle = parseImportedPresetBackup(rawJson);
+  return bundle ? bundle.store : null;
 }

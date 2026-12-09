@@ -75,7 +75,7 @@ export const OpportunityRow = React.memo<OpportunityRowProps>(
                 <ArrowRight className="w-3 h-3 text-[#4b5568] shrink-0" />
                 <span
                   className={`inline-flex items-center justify-center w-[42px] py-0.5 rounded text-[9px] font-bold tracking-wider border shrink-0 ${
-                    step.effectiveMarket === 'ALVA'
+                    step.effectiveMarket === 'ANGE'
                       ? 'bg-[#241c0e] border-[#6e4e1c] text-[#e8b04b]'
                       : 'bg-[#0e2229] border-[#1d5869] text-[#56c8e0]'
                   }`}

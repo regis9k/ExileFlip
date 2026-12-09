@@ -21,7 +21,7 @@ export const UI_TOOLTIPS = {
   top_data_mode: {
     title: 'Live / Mock Data Source',
     description:
-      'Switch between live poe.ninja Alva Currency Exchange snapshots and the deterministic local mock market dataset.',
+      'Switch between live poe.ninja Ange Currency Exchange snapshots and the deterministic local mock market dataset.',
     defaultValue: 'Live',
   },
   top_inspect_best: {
@@ -30,9 +30,9 @@ export const UI_TOOLTIPS = {
       'Opens the top-ranked matching arbitrage chain directly in the exact integer Chain Calculator drawer.',
   },
   top_gold_fees: {
-    title: 'Alva Gold Fees Table',
+    title: 'Ange Gold Fees Table',
     description:
-      'Inspect or customize per-unit Alva Currency Exchange gold fees used when computing total gold cost and Profit / 1k Gold.',
+      'Inspect or customize per-item Ange Currency Exchange gold fees (synced from poe2db.tw/Currency_Exchange) and category fallback defaults.',
   },
   top_copy_link: {
     title: 'Copy Setup Link',
@@ -52,7 +52,7 @@ export const UI_TOOLTIPS = {
   top_help: {
     title: 'Formulas & Arbitrage Guide',
     description:
-      'Explains exact integer step simulation, stash dust handling, liquidity warnings, and Alva Gold fee math.',
+      'Explains exact integer step simulation, stash dust handling, liquidity warnings, and Ange Gold fee math.',
   },
   top_update_data: {
     title: 'Update Market Data',
@@ -63,7 +63,7 @@ export const UI_TOOLTIPS = {
     title: 'Bulk Trade Sync (Tampermonkey Bridge)',
     description:
       'Scans live PoE 2 Bulk Item Exchange listings through your browser session and merges 0-Gold TRADE pairs into the arbitrage graph.',
-    defaultValue: 'ALVA only until synced',
+    defaultValue: 'ANGE only until synced',
   },
 
   // 2. Left Sidebar
@@ -83,14 +83,14 @@ export const UI_TOOLTIPS = {
       'Stores all active Right Sidebar filters and Base Currencies as a 1-click loadable preset.',
   },
   left_export_json: {
-    title: 'Export Presets (.json)',
+    title: 'Export Backup (.json)',
     description:
-      'Downloads all saved folders and presets as a portable JSON backup file.',
+      'Downloads all saved folders, presets, and custom Ange Gold fee overrides as a portable JSON backup file.',
   },
   left_import_json: {
-    title: 'Import Presets (.json)',
+    title: 'Import Backup (.json)',
     description:
-      'Restores folders and presets from a previously exported EXILEFLIP JSON backup file.',
+      'Restores folders, presets, and any custom Ange Gold fee overrides from an EXILEFLIP JSON backup file.',
   },
 
   // 3. Center Workspace Controls & Table Headers
@@ -121,7 +121,7 @@ export const UI_TOOLTIPS = {
   ws_route_search: {
     title: 'Filter Route / Item',
     description:
-      'Filters displayed loops by item name, short name, or market tag (e.g. "Breach", "Div", "Alva", "Trade").',
+      'Filters displayed loops by item name, short name, or market tag (e.g. "Breach", "Div", "Ange", "Trade").',
   },
   ws_pinned_strip: {
     title: 'Pinned / Manually Edited Loops',
@@ -131,7 +131,7 @@ export const UI_TOOLTIPS = {
   col_route: {
     title: 'Arbitrage Route',
     description:
-      'Exact sequence of swaps from Start currency back to Start currency, tagged per hop with ALVA or TRADE execution.',
+      'Exact sequence of swaps from Start currency back to Start currency, tagged per hop with ANGE or TRADE execution.',
   },
   col_budget_used: {
     title: 'Budget Used',
@@ -151,24 +151,24 @@ export const UI_TOOLTIPS = {
   col_gold_cost: {
     title: 'Total Gold Cost',
     description:
-      'Combined Alva Currency Exchange gold fees across all ALVA steps. Conventional Bulk Trade steps cost 0 Gold.',
+      'Combined Ange Currency Exchange gold fees across all ANGE steps. Conventional Bulk Trade steps cost 0 Gold.',
   },
   col_profit_per_1k_gold: {
     title: 'Profit / 1k Gold',
     description:
-      'Currency earned per 1,000 Gold spent at Alva — the key efficiency metric when Gold is your bottleneck.',
+      'Currency earned per 1,000 Gold spent at Ange — the key efficiency metric when Gold is your bottleneck.',
   },
   col_liquidity: {
     title: 'Bottleneck Liquidity (Ex/h)',
     description:
-      'Lowest estimated hourly volume (Ex/h) across all hops in the chain. Warns when budget exceeds 20% of hourly flow.',
+      'Lowest estimated hourly volume (Ex/h) across all hops in the chain. Warns when budget exceeds your configured Liq. Warn %.',
   },
 
   // 4. Right Sidebar — Arbitrage Engine & Quick Radar Filters
   eng_mode_instant: {
     title: 'Instant (Taker) Mode',
     description:
-      'Simulates immediate market execution against current Alva instant exchange ratios with zero wait time.',
+      'Simulates immediate market execution against current Ange instant exchange ratios with zero wait time.',
     defaultValue: 'Instant (Taker)',
   },
   eng_mode_limit: {
@@ -222,7 +222,7 @@ export const UI_TOOLTIPS = {
   flt_strategy: {
     title: 'Market Strategy',
     description:
-      'Controls whether loops may include conventional Bulk Trade hops: Hybrid (<= 1 Trade), Alva Only (0 Trade), or Any.',
+      'Controls whether loops may include conventional Bulk Trade hops: Hybrid (<= 1 Trade), Ange Only (0 Trade), or Any.',
     defaultValue: 'Hybrid ≤1T',
   },
   flt_sort_order: {
@@ -240,7 +240,7 @@ export const UI_TOOLTIPS = {
   flt_max_gold: {
     title: 'Max Gold Cap',
     description:
-      'Hides loops whose total Alva Gold cost exceeds this cap. Leave blank for no upper Gold limit.',
+      'Hides loops whose total Ange Gold cost exceeds this cap. Leave blank for no upper Gold limit.',
     defaultValue: 'Any (blank)',
   },
   flt_liq_warn_pct: {
@@ -300,19 +300,19 @@ export const UI_TOOLTIPS = {
       'Adjust how many integer units of the starting currency to simulate for this loop without changing your global sidebar budget.',
   },
   calc_market_switch: {
-    title: 'Per-Step Market Switch (ALVA / TRADE)',
+    title: 'Per-Step Market Switch (ANGE / TRADE)',
     description:
-      'Override whether this hop executes at Alva (Gold fee) or via conventional PoE 2 Bulk Trade (0 Gold, live trade search).',
+      'Override whether this hop executes at Ange (Gold fee) or via conventional PoE 2 Bulk Trade (0 Gold, live trade search).',
   },
-  calc_alva_market_ratio: {
-    title: 'Alva In-Game Market Ratio (Want : Have)',
+  calc_ange_market_ratio: {
+    title: 'Ange In-Game Market Ratio (Want : Have)',
     description:
-      'Matches Alva’s in-game "Market Ratio" box where I WANT is on the left and I HAVE is on the right, with the smaller side normalized to 1.',
+      'Matches Ange’s in-game "Market Ratio" box where I WANT is on the left and I HAVE is on the right, with the smaller side normalized to 1.',
   },
   calc_ratio: {
     title: 'Unit-1 Exchange Ratio (I Want : I Have)',
     description:
-      'Matches PoE 2 Alva’s exact left-to-right layout (I Want on the left, I Have on the right) normalized to 1 : X / X : 1. Accepts decimals with "." or ",".',
+      'Matches PoE 2 Ange’s exact left-to-right layout (I Want on the left, I Have on the right) normalized to 1 : X / X : 1. Accepts decimals with "." or ",".',
     example: {
       heading: 'Reading the direction hint:',
       body: 'On "1 : 8.89" (I Want : I Have), lower I Have on the right (↓) means paying fewer orbs per unit (better). On "1000 : 1", higher I Want on the left (↑) means receiving more orbs (better).',
@@ -322,7 +322,7 @@ export const UI_TOOLTIPS = {
   calc_gold_unit: {
     title: 'Step Gold Fee per Unit',
     description:
-      'Alva Gold charged per received unit on this hop. Edit if in-game gold fee differs from the default estimate.',
+      'Ange Gold charged per received unit on this hop. Edit if in-game gold fee differs from the poe2db synced value.',
   },
   calc_check_bulk_trade: {
     title: 'Check Bulk Trade (0 Gold)',
@@ -342,15 +342,15 @@ export const UI_TOOLTIPS = {
   calc_copy_item_name: {
     title: 'Copy Item Name',
     description:
-      'Copies the exact item name to clipboard for instant Ctrl+V pasting into Alva’s Currency Exchange search bar.',
+      'Copies the exact item name to clipboard for instant Ctrl+V pasting into Ange’s Currency Exchange search bar.',
   },
 
   // 6. Bulk Trade Sync Modal & Active Trade Badge
   flt_market_trade_badge: {
-    title: 'Live ALVA + TRADE Hybrid Graph',
+    title: 'Live ANGE + TRADE Hybrid Graph',
     description:
-      'Live conventional Bulk Trade pairs are merged alongside Alva Currency Exchange pairs. TRADE hops cost 0 Gold and unlock real cross-market arbitrage.',
-    defaultValue: 'ALVA only until Trade Sync runs',
+      'Live conventional Bulk Trade pairs are merged alongside Ange Currency Exchange pairs. TRADE hops cost 0 Gold and unlock real cross-market arbitrage.',
+    defaultValue: 'ANGE only until Trade Sync runs',
   },
   sync_scan_scope: {
     title: 'Bulk Trade Scan Scope',
@@ -361,7 +361,7 @@ export const UI_TOOLTIPS = {
   sync_direction: {
     title: 'Scan Direction',
     description:
-      'Buy on Trade scans Hub → Item (0-Gold entry to sell instantly at Alva). Both Directions also scans Item → Hub.',
+      'Buy on Trade scans Hub → Item (0-Gold entry to sell instantly at Ange). Both Directions also scans Item → Hub.',
     defaultValue: 'Buy on Trade (0g Entry)',
   },
   sync_hubs: {

@@ -4,7 +4,9 @@ import {
   createDefaultFilters,
   decodeFiltersFromHash,
   encodeFiltersToHash,
+  parseImportedPresetBackup,
   sanitizeFilters,
+  serializePresetBackup,
   validateImportedPresetStore,
 } from './storageService';
 import { importRawSnapshotJson } from './marketService';
@@ -14,7 +16,7 @@ test('URL hash encodes and decodes RadarFilters accurately', () => {
     ...createDefaultFilters(),
     maxSteps: 4 as const,
     budgetEx: 1000,
-    marketStrategy: 'ALVA_ONLY' as const,
+    marketStrategy: 'ANGE_ONLY' as const,
     minHourlyVolumeEx: 250,
     maxGold: 15000,
     liqWarnPct: 75,
@@ -29,7 +31,7 @@ test('URL hash encodes and decodes RadarFilters accurately', () => {
   assert.ok(decoded);
   assert.equal(decoded.maxSteps, 4);
   assert.equal(decoded.budgetEx, 1000);
-  assert.equal(decoded.marketStrategy, 'ALVA_ONLY');
+  assert.equal(decoded.marketStrategy, 'ANGE_ONLY');
   assert.equal(decoded.minHourlyVolumeEx, 250);
   assert.equal(decoded.maxGold, 15000);
   assert.equal(decoded.liqWarnPct, 75);
@@ -122,6 +124,8 @@ test('importRawSnapshotJson normalizes valid /api/prices payloads and rejects in
   assert.equal(ok.snapshot.isFallback, false);
   assert.equal(ok.snapshot.items.length, 2);
   assert.equal(ok.snapshot.edges.length, 2);
+  // Legacy 'ALVA' edges in imported JSON auto-normalize to 'ANGE'
+  assert.ok(ok.snapshot.edges.every((e) => e.market === 'ANGE'));
   assert.equal(ok.snapshot.apiDiagnostics?.dualSideEdges, 2);
 
   const badJson = importRawSnapshotJson('{invalid', 'Standard');
@@ -132,4 +136,43 @@ test('importRawSnapshotJson normalizes valid /api/prices payloads and rejects in
   assert.equal(emptyEdges.snapshot, null);
   assert.ok(emptyEdges.error);
 });
+
+test('legacy ALVA_ONLY / alva-only / Alva Only Zero-Trade auto-migrate to ANGE_ONLY and backup JSON preserves Gold fees', () => {
+  assert.equal(sanitizeFilters({ marketStrategy: 'ALVA_ONLY' }).marketStrategy, 'ANGE_ONLY');
+  assert.equal(sanitizeFilters({ marketStrategy: 'alva-only' }).marketStrategy, 'ANGE_ONLY');
+  assert.equal(sanitizeFilters({ marketStrategy: 'ANGE_ONLY' }).marketStrategy, 'ANGE_ONLY');
+
+  const legacyPresetJson = JSON.stringify({
+    folders: [{ id: 'f1', name: 'Starter', collapsed: false }],
+    presets: [
+      {
+        id: 'preset_alva_pure',
+        name: 'Alva Only Zero-Trade',
+        folderId: 'f1',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        note: 'Pure in-game Alva loops with 0 whisper friction.',
+        filters: { marketStrategy: 'ALVA_ONLY', budgetEx: 500 },
+      },
+    ],
+  });
+
+  const migrated = validateImportedPresetStore(legacyPresetJson);
+  assert.ok(migrated);
+  assert.equal(migrated.presets[0].name, 'Ange Only Zero-Trade');
+  assert.equal(migrated.presets[0].filters.marketStrategy, 'ANGE_ONLY');
+  assert.ok(migrated.presets[0].note?.includes('Ange'));
+
+  // Round-trip export/import with customGoldFees + categoryGoldFees
+  const exported = serializePresetBackup(
+    migrated,
+    { exalted: 150, divine: 900 },
+    { omens: 750, runes: 300 }
+  );
+  const parsed = parseImportedPresetBackup(exported);
+  assert.ok(parsed);
+  assert.equal(parsed.store.presets.length, 1);
+  assert.deepEqual(parsed.customGoldFees, { exalted: 150, divine: 900 });
+  assert.deepEqual(parsed.categoryGoldFees, { omens: 750, runes: 300 });
+});
+
 

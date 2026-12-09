@@ -50,17 +50,19 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
         <div className="p-4 overflow-y-auto space-y-4 text-xs text-[#cbd5e1] leading-relaxed">
           <section className="space-y-1.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#d99a38]">
-              1. Instant (ALVA) vs. Hybrid Bulk Trade Arbitrage
+              1. Instant (ANGE) vs. Hybrid Bulk Trade Arbitrage
             </h3>
             <p>
-              <strong className="text-[#e8b04b]">ALVA</strong> steps execute
-              immediately on Alva&apos;s Currency Exchange using live taker ratios
-              and cost Gold per received unit.{' '}
+              <strong className="text-[#e8b04b]">ANGE</strong> steps execute
+              immediately on Ange&apos;s Currency Exchange using live taker ratios
+              and cost per-item Gold (synced from{' '}
+              <span className="num text-[#cbd5e1]">poe2db.tw/Currency_Exchange</span>
+              ) per received unit.{' '}
               <strong className="text-[#56c8e0]">TRADE</strong> steps use
               conventional bulk Trade (zero Gold fee, requires whispering or bulk
               buyout).{' '}
               <strong className="text-[#f3f4f6]">Hybrid ≤1T</strong> restricts
-              chains to at most one bulk Trade step paired with instant Alva
+              chains to at most one bulk Trade step paired with instant Ange
               liquidation for fast execution.
             </p>
           </section>
@@ -72,14 +74,14 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
             <p>
               Path of Exile 2 trades whole stackable items — fractional multipliers
               frequently overestimate profit at small budgets. For every step with
-              Alva Alt-inspect ratio{' '}
-              <code className="num text-[#e5e7eb]">Give X : Get Y</code>:
+              Ange Market Ratio{' '}
+              <code className="num text-[#e5e7eb]">I Want Y : I Have X</code>:
             </p>
             <div className="rounded border border-[#232836] bg-[#0b0d11] p-2.5 num text-[11px] text-[#94a3b8] space-y-1">
               <div>received = floor((inputUnits × Y) / X)</div>
               <div>spent = min(inputUnits, ceil((received × X) / Y))</div>
               <div>leftover = inputUnits − spent</div>
-              <div>stepGold = ALVA ? received × goldFeePerUnit(toItem) : 0</div>
+              <div>stepGold = ANGE ? received × goldFeePerUnit(toItem) : 0</div>
             </div>
             <p>
               Step 1 leftover stays safely in your stash in your starting base

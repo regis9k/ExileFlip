@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowLeft,
   Check,
   Coins,
   Copy,
@@ -28,7 +28,7 @@ import {
 } from '../utils/formatters';
 import {
   computeRateDeltaPct,
-  formatAlvaMarketRatio,
+  formatAngeMarketRatio,
   formatUnitValue,
   needsUnitNormalization,
   normalizeToUnitRatio,
@@ -412,7 +412,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
         {/* Scrollable Step Cards */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {loop.steps.map((step) => {
-            const isAlva = step.effectiveMarket === 'ALVA';
+            const isAnge = step.effectiveMarket === 'ANGE';
             const stepModified =
               step.isRateModified ||
               step.isGoldModified ||
@@ -475,7 +475,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                       : 'border-[#232836] bg-[#141822]'
                 }`}
               >
-                {/* Step Header with Fixed-Width Clickable ALVA | TRADE Switcher */}
+                {/* Step Header with Fixed-Width Clickable ANGE | TRADE Switcher */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span className="num text-[11px] font-bold text-[#8b95a8] whitespace-nowrap">
@@ -490,26 +490,26 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                       >
                         <button
                           type="button"
-                          aria-pressed={isAlva}
+                          aria-pressed={isAnge}
                           onClick={() =>
-                            handleStepMarketChange(step.stepIndex, 'ALVA')
+                            handleStepMarketChange(step.stepIndex, 'ANGE')
                           }
                           className={`w-[42px] py-0.5 rounded-sm text-[9px] font-bold tracking-wider text-center transition-colors cursor-pointer ${
-                            isAlva
+                            isAnge
                               ? 'bg-[#241c0e] border border-[#6e4e1c] text-[#e8b04b]'
                               : 'border border-transparent text-[#647084] hover:text-[#cbd5e1]'
                           }`}
                         >
-                          ALVA
+                          ANGE
                         </button>
                         <button
                           type="button"
-                          aria-pressed={!isAlva}
+                          aria-pressed={!isAnge}
                           onClick={() =>
                             handleStepMarketChange(step.stepIndex, 'TRADE')
                           }
                           className={`w-[44px] py-0.5 rounded-sm text-[9px] font-bold tracking-wider text-center transition-colors cursor-pointer ${
-                            !isAlva
+                            !isAnge
                               ? 'bg-[#0e2229] border border-[#1d5869] text-[#56c8e0]'
                               : 'border border-transparent text-[#647084] hover:text-[#cbd5e1]'
                           }`}
@@ -547,38 +547,20 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   </div>
                 </div>
 
-                {/* Pair Title with 16x16 ItemIcons + 1-Click Copy Item Name buttons */}
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#f3f4f6] min-w-0">
-                  <span className="inline-flex items-center gap-1 min-w-0 max-w-[46%]">
-                    <ItemIcon item={step.fromItem} />
-                    <span className="truncate">{step.fromItem.name}</span>
-                    <HelpTooltip tooltipKey="calc_copy_item_name" placement="left">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyText(
-                            fromNameCopyId,
-                            step.fromItem.name,
-                            `Copied item name: ${step.fromItem.name}`
-                          )
-                        }
-                        aria-label={`Copy ${step.fromItem.name} name`}
-                        className="p-0.5 rounded text-[#647084] hover:text-[#e5e7eb] hover:bg-[#1a202d] transition-colors cursor-pointer shrink-0"
-                      >
-                        {copiedId === fromNameCopyId ? (
-                          <Check className="w-3 h-3 text-[#4ade80]" />
-                        ) : (
-                          <Copy className="w-3 h-3" />
-                        )}
-                      </button>
-                    </HelpTooltip>
-                  </span>
-
-                  <ArrowRight className="w-3.5 h-3.5 text-[#647084] shrink-0" />
-
-                  <span className="inline-flex items-center gap-1 min-w-0 flex-1 text-[#e8b04b]">
+                {/* Pair Title matching PoE 2 Ange 1:1 (LEFT = I WANT / toItem  ←  RIGHT = I HAVE / fromItem) */}
+                <div
+                  data-testid={`step-pair-header-${step.stepIndex}`}
+                  className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs font-semibold min-w-0"
+                >
+                  {/* LEFT: I WANT (toItem — what you receive) */}
+                  <span
+                    data-testid={`step-want-header-${step.stepIndex}`}
+                    className="inline-flex items-center gap-1 min-w-0 text-[#e8b04b]"
+                  >
                     <ItemIcon item={step.toItem} />
-                    <span className="truncate">{step.toItem.name}</span>
+                    <span className="truncate" title={`I Want: ${step.toItem.name}`}>
+                      {step.toItem.name}
+                    </span>
                     <HelpTooltip tooltipKey="calc_copy_item_name" placement="left">
                       <button
                         type="button"
@@ -600,29 +582,66 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                       </button>
                     </HelpTooltip>
                   </span>
+
+                  {/* CENTER: Arrow pointing from I HAVE (right) to I WANT (left) */}
+                  <ArrowLeft
+                    className="w-3.5 h-3.5 text-[#647084] shrink-0"
+                    aria-hidden="true"
+                  />
+
+                  {/* RIGHT: I HAVE (fromItem — what you pay) */}
+                  <span
+                    data-testid={`step-have-header-${step.stepIndex}`}
+                    className="inline-flex items-center justify-end gap-1 min-w-0 text-[#f3f4f6]"
+                  >
+                    <ItemIcon item={step.fromItem} />
+                    <span className="truncate" title={`I Have: ${step.fromItem.name}`}>
+                      {step.fromItem.name}
+                    </span>
+                    <HelpTooltip tooltipKey="calc_copy_item_name" placement="left">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            fromNameCopyId,
+                            step.fromItem.name,
+                            `Copied item name: ${step.fromItem.name}`
+                          )
+                        }
+                        aria-label={`Copy ${step.fromItem.name} name`}
+                        className="p-0.5 rounded text-[#647084] hover:text-[#e5e7eb] hover:bg-[#1a202d] transition-colors cursor-pointer shrink-0"
+                      >
+                        {copiedId === fromNameCopyId ? (
+                          <Check className="w-3 h-3 text-[#4ade80]" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    </HelpTooltip>
+                  </span>
                 </div>
 
-                {/* Alva Market Ratio Preview + Unit-1 Editable Inputs + Profitability Direction */}
+                {/* Ange Market Ratio Preview + Unit-1 Editable Inputs + Profitability Direction */}
                 <div className="rounded border border-[#232836] bg-[#0c0f15] px-2.5 py-2 space-y-2">
-                  {/* Top Strip: Alva In-Game Market Ratio (Want : Have) */}
+                  {/* Top Strip: Ange In-Game Market Ratio (Want : Have) */}
                   <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#1b202c]">
                     <HelpTooltip
-                      tooltipKey="calc_alva_market_ratio"
+                      tooltipKey="calc_ange_market_ratio"
                       placement="left"
                     >
                       <span className="text-[10px] font-medium text-[#94a3b8] cursor-help whitespace-nowrap">
-                        Alva Market Ratio (Want : Have)
+                        Ange Market Ratio (Want : Have)
                       </span>
                     </HelpTooltip>
                     <HelpTooltip
-                      tooltipKey="calc_alva_market_ratio"
+                      tooltipKey="calc_ange_market_ratio"
                       placement="left"
                     >
                       <span
-                        data-testid={`step-alva-ratio-${step.stepIndex}`}
+                        data-testid={`step-ange-ratio-${step.stepIndex}`}
                         className="num text-xs font-bold text-[#f3d18d] bg-[#241c0e]/75 border border-[#6e4e1c]/65 px-1.5 py-0.5 rounded whitespace-nowrap cursor-help"
                       >
-                        {formatAlvaMarketRatio(
+                        {formatAngeMarketRatio(
                           step.effectiveGive,
                           step.effectiveGet
                         )}
@@ -673,7 +692,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                     )}
                   </div>
 
-                  {/* Unit-1 Editable Inputs matching PoE 2 Alva 1:1 (Left: I Want / Get : Right: I Have / Give) */}
+                  {/* Unit-1 Editable Inputs matching PoE 2 Ange 1:1 (Left: I Want / Get : Right: I Have / Give) */}
                   <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
                     {/* Left: I Want (Get — what you receive) */}
                     <div className="min-w-0">
@@ -795,36 +814,15 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded border border-[#1f2430] bg-[#0e1117] px-2.5 py-1.5 flex items-center justify-between gap-1">
+                    {/* LEFT: Receive (I Want — aligns vertically under I Want) */}
+                    <div
+                      data-testid={`step-receive-box-${step.stepIndex}`}
+                      className="rounded border border-[#1f2430] bg-[#0e1117] px-2.5 py-1.5 flex items-center justify-between gap-1"
+                    >
                       <div className="min-w-0">
-                        <div className="text-[10px] text-[#647084]">Spend</div>
-                        <div className="num text-xs font-semibold text-[#e5e7eb] truncate">
-                          {formatInt(step.spent)} {step.fromItem.shortName}
+                        <div className="text-[10px] text-[#647084]">
+                          Receive (I Want)
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyText(
-                            spendCopyId,
-                            String(step.spent),
-                            `Copied Step ${step.stepIndex + 1} Spend: ${step.spent}`
-                          )
-                        }
-                        aria-label={`Copy Step ${step.stepIndex + 1} spend amount`}
-                        className="p-1 rounded hover:bg-[#1a202d] text-[#8b95a8] hover:text-white cursor-pointer shrink-0"
-                      >
-                        {copiedId === spendCopyId ? (
-                          <Check className="w-3.5 h-3.5 text-[#4ade80]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="rounded border border-[#1f2430] bg-[#0e1117] px-2.5 py-1.5 flex items-center justify-between gap-1">
-                      <div className="min-w-0">
-                        <div className="text-[10px] text-[#647084]">Receive</div>
                         <div className="num text-xs font-semibold text-[#4ade80] truncate">
                           {formatInt(step.received)} {step.toItem.shortName}
                         </div>
@@ -842,6 +840,39 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                         className="p-1 rounded hover:bg-[#1a202d] text-[#8b95a8] hover:text-white cursor-pointer shrink-0"
                       >
                         {copiedId === recvCopyId ? (
+                          <Check className="w-3.5 h-3.5 text-[#4ade80]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* RIGHT: Spend (I Have — aligns vertically under I Have) */}
+                    <div
+                      data-testid={`step-spend-box-${step.stepIndex}`}
+                      className="rounded border border-[#1f2430] bg-[#0e1117] px-2.5 py-1.5 flex items-center justify-between gap-1"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10px] text-[#647084]">
+                          Spend (I Have)
+                        </div>
+                        <div className="num text-xs font-semibold text-[#e5e7eb] truncate">
+                          {formatInt(step.spent)} {step.fromItem.shortName}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            spendCopyId,
+                            String(step.spent),
+                            `Copied Step ${step.stepIndex + 1} Spend: ${step.spent}`
+                          )
+                        }
+                        aria-label={`Copy Step ${step.stepIndex + 1} spend amount`}
+                        className="p-1 rounded hover:bg-[#1a202d] text-[#8b95a8] hover:text-white cursor-pointer shrink-0"
+                      >
+                        {copiedId === spendCopyId ? (
                           <Check className="w-3.5 h-3.5 text-[#4ade80]" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
@@ -876,9 +907,9 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                   </HelpTooltip>
                 )}
 
-                {/* Gold Fee Row (+ compact Bulk Trade check on ALVA steps) */}
+                {/* Gold Fee Row (+ compact Bulk Trade check on ANGE steps) */}
                 <div className="pt-1.5 border-t border-[#1f2430] flex items-center justify-between gap-2 flex-wrap text-xs">
-                  {isAlva ? (
+                  {isAnge ? (
                     <>
                       <HelpTooltip
                         tooltipKey="calc_gold_unit"
@@ -940,7 +971,7 @@ export const ChainCalculatorDrawer: React.FC<ChainCalculatorDrawerProps> = ({
                 </div>
 
                 {/* TRADE-only CTA Button */}
-                {!isAlva && (
+                {!isAnge && (
                   <button
                     type="button"
                     onClick={() => handleOpenPoETrade(step)}

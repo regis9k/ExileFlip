@@ -1,2 +1,2 @@
-export const APP_VERSION = '1.011';
-export const SCHEMA_VERSION = 7;
+export const APP_VERSION = '1.012';
+export const SCHEMA_VERSION = 8;
